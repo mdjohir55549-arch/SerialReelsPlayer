@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="20dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="টাইটেল (যেমন: 01, 02...)" />
+
+        <EditText
+            android:id="@+id/etTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="ভিডিওর শিরোনাম"
+            android:inputType="text" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="ডেসক্রিপশন / হ্যাশট্যাগ" />
+
+        <EditText
+            android:id="@+id/etDesc"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="top"
+            android:hint="ক্যাপশন ও হ্যাশট্যাগ"
+            android:inputType="textMultiLine"
+            android:minLines="2" />
+
+        <LinearLayout
+            android:id="@+id/rowFiles"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="vertical">
+
+            <Button
+                android:id="@+id/btnFormVideo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="ভিডিও বাছুন (একাধিকও হবে)" />
+
+            <TextView
+                android:id="@+id/tvFormVideo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="কোনো ভিডিও বাছা হয়নি" />
+
+            <Button
+                android:id="@+id/btnFormMusic"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="ব্যাকগ্রাউন্ড মিউজিক বাছুন (ঐচ্ছিক)" />
+
+            <TextView
+                android:id="@+id/tvFormMusic"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="মিউজিক নেই" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="একাধিক ভিডিও বাছলে টাইটেল ফাইলের নাম থেকে নেওয়া হবে।"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <CheckBox
+            android:id="@+id/cbMute"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="মূল ভিডিওর সাউন্ড মিউট রাখুন" />
+
+    </LinearLayout>
+</ScrollView>
