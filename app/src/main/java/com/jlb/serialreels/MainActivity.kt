@@ -3,20 +3,29 @@ package com.jlb.serialreels
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
 
 data class VideoEntry(
     val name: String,
@@ -26,15 +35,21 @@ data class VideoEntry(
 class MainActivity : AppCompatActivity() {
 
     private lateinit var player: ExoPlayer
-    private lateinit var playerView: PlayerView
-    private lateinit var rvVideos: RecyclerView
-    private lateinit var tvStatus: TextView
-    private lateinit var tvNowPlaying: TextView
-    private lateinit var btnAutoNext: Button
+    private lateinit var viewPager: ViewPager2
+    private lateinit var seekBar: SeekBar
+    private lateinit var tvEmpty: TextView
 
     private val videoList = mutableListOf<VideoEntry>()
     private var currentIndex = -1
-    private var autoNext = true
+    private var userSeeking = false
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val progressRunnable = object : Runnable {
+        override fun run() {
+            updateProgress()
+            handler.postDelayed(this, 250)
+        }
+    }
 
     private val folderPickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
@@ -66,7 +81,7 @@ class MainActivity : AppCompatActivity() {
                         VideoEntry(fileName, uri)
                     } else null
                 }
-                setSortedVideos(items, "সিলেক্ট করা ভিডিও")
+                setSortedVideos(items)
             }
         }
 
@@ -74,27 +89,67 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        tvStatus = findViewById(R.id.tvStatus)
-        tvNowPlaying = findViewById(R.id.tvNowPlaying)
-        btnAutoNext = findViewById(R.id.btnAutoNext)
-        playerView = findViewById(R.id.playerView)
-        rvVideos = findViewById(R.id.rvVideos)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val insetsController = WindowInsetsControllerCompat(window, window.decorView)
+        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+        insetsController.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
-        rvVideos.layoutManager = LinearLayoutManager(this)
-        rvVideos.adapter = VideoAdapter(videoList) { position ->
-            playAt(position)
-        }
+        viewPager = findViewById(R.id.viewPager)
+        seekBar = findViewById(R.id.seekBar)
+        tvEmpty = findViewById(R.id.tvEmpty)
 
         player = ExoPlayer.Builder(this).build()
-        playerView.player = player
+
+        viewPager.orientation = ViewPager2.ORIENTATION_VERTICAL
+        viewPager.offscreenPageLimit = 1
+        viewPager.adapter = VideoAdapter(
+            videoList,
+            { togglePlayPause() },
+            { holder ->
+                if (holder.bindingAdapterPosition == currentIndex) {
+                    holder.playerView.player = player
+                }
+            }
+        )
+        viewPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) {
+                if (position != currentIndex) {
+                    playAt(position)
+                }
+            }
+        })
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED && autoNext) {
+                if (playbackState == Player.STATE_ENDED) {
                     if (currentIndex + 1 < videoList.size) {
-                        playAt(currentIndex + 1)
+                        viewPager.setCurrentItem(currentIndex + 1, true)
+                    } else {
+                        player.seekTo(0)
+                        player.play()
                     }
                 }
+            }
+        })
+
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val d = player.duration
+                    if (d > 0) {
+                        player.seekTo(d * progress / 1000)
+                    }
+                }
+            }
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {
+                userSeeking = true
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar?) {
+                userSeeking = false
             }
         })
 
@@ -106,35 +161,30 @@ class MainActivity : AppCompatActivity() {
             multiVideoPickerLauncher.launch(arrayOf("video/*"))
         }
 
-        findViewById<Button>(R.id.btnPrev).setOnClickListener {
-            if (currentIndex - 1 >= 0) {
-                playAt(currentIndex - 1)
-            }
-        }
+        handler.post(progressRunnable)
+    }
 
-        findViewById<Button>(R.id.btnNext).setOnClickListener {
-            if (currentIndex + 1 < videoList.size) {
-                playAt(currentIndex + 1)
-            }
-        }
-
-        btnAutoNext.setOnClickListener {
-            autoNext = !autoNext
-            btnAutoNext.text = if (autoNext) "অটো: চালু" else "অটো: বন্ধ"
+    private fun updateProgress() {
+        val d = player.duration
+        if (!userSeeking && d > 0) {
+            seekBar.progress = ((player.currentPosition * 1000) / d).toInt()
         }
     }
 
+    private fun togglePlayPause() {
+        if (player.playWhenReady) player.pause() else player.play()
+    }
+
     private fun loadFolderVideos(treeUri: Uri) {
-        tvStatus.text = "ফোল্ডার স্ক্যান হচ্ছে..."
+        Toast.makeText(this, "ফোল্ডার স্ক্যান হচ্ছে...", Toast.LENGTH_SHORT).show()
         Thread {
             val found = mutableListOf<VideoEntry>()
             val root = DocumentFile.fromTreeUri(this, treeUri)
             if (root != null && root.canRead()) {
                 collectVideosRecursive(root, found)
             }
-            val folderTitle = root?.name ?: "ফোল্ডার"
             runOnUiThread {
-                setSortedVideos(found, folderTitle)
+                setSortedVideos(found)
             }
         }.start()
     }
@@ -175,21 +225,25 @@ class MainActivity : AppCompatActivity() {
         return null
     }
 
-    private fun setSortedVideos(items: List<VideoEntry>, sourceLabel: String) {
+    private fun setSortedVideos(items: List<VideoEntry>) {
         val sorted = items.sortedWith { a, b ->
             compareNatural(a.name, b.name)
         }
         videoList.clear()
         videoList.addAll(sorted)
-        rvVideos.adapter?.notifyDataSetChanged()
-        tvStatus.text = "$sourceLabel: মোট ${videoList.size}টি ভিডিও (নাম অনুযায়ী সাজানো)"
+        viewPager.adapter?.notifyDataSetChanged()
 
         if (videoList.isNotEmpty()) {
+            tvEmpty.visibility = View.GONE
+            Toast.makeText(this, "মোট ${videoList.size}টি ভিডিও", Toast.LENGTH_SHORT).show()
+            currentIndex = -1
+            viewPager.setCurrentItem(0, false)
             playAt(0)
         } else {
             player.stop()
             currentIndex = -1
-            tvNowPlaying.text = "কোনো ভিডিও পাওয়া যায়নি"
+            tvEmpty.text = "কোনো ভিডিও পাওয়া যায়নি"
+            tvEmpty.visibility = View.VISIBLE
         }
     }
 
@@ -219,13 +273,22 @@ class MainActivity : AppCompatActivity() {
     private fun playAt(index: Int) {
         if (index !in videoList.indices) return
         currentIndex = index
-        val item = videoList[index]
-        tvNowPlaying.text = "${index + 1}/${videoList.size}: ${item.name}"
-        rvVideos.smoothScrollToPosition(index)
+        seekBar.progress = 0
 
-        player.setMediaItem(MediaItem.fromUri(item.uri))
+        player.setMediaItem(MediaItem.fromUri(videoList[index].uri))
         player.prepare()
         player.playWhenReady = true
+
+        viewPager.post { attachPlayer(index) }
+    }
+
+    private fun attachPlayer(position: Int) {
+        val rv = viewPager.getChildAt(0) as? RecyclerView ?: return
+        for (i in 0 until rv.childCount) {
+            val holder = rv.getChildViewHolder(rv.getChildAt(i)) as? VideoAdapter.VH ?: continue
+            holder.playerView.player =
+                if (holder.bindingAdapterPosition == position) player else null
+        }
     }
 
     override fun onStop() {
@@ -235,30 +298,31 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        handler.removeCallbacks(progressRunnable)
         player.release()
     }
 
     private class VideoAdapter(
         private val items: List<VideoEntry>,
-        private val onClick: (Int) -> Unit
+        private val onTap: () -> Unit,
+        private val onAttached: (VideoAdapter.VH) -> Unit
     ) : RecyclerView.Adapter<VideoAdapter.VH>() {
 
-        class VH(val textView: TextView) : RecyclerView.ViewHolder(textView)
+        class VH(val playerView: PlayerView) : RecyclerView.ViewHolder(playerView)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val tv = LayoutInflater.from(parent.context)
-                .inflate(android.R.layout.simple_list_item_1, parent, false) as TextView
-            tv.setTextColor(0xFFFFFFFF.toInt())
-            tv.setBackgroundColor(0xFF141517.toInt())
-            tv.textSize = 14f
-            tv.setPadding(28, 22, 28, 22)
-            return VH(tv)
+            val pv = LayoutInflater.from(parent.context)
+                .inflate(R.layout.item_video, parent, false) as PlayerView
+            pv.setOnClickListener { onTap() }
+            return VH(pv)
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
-            val item = items[position]
-            holder.textView.text = "${position + 1}. ${item.name}"
-            holder.itemView.setOnClickListener { onClick(position) }
+        }
+
+        override fun onViewAttachedToWindow(holder: VH) {
+            super.onViewAttachedToWindow(holder)
+            onAttached(holder)
         }
 
         override fun getItemCount(): Int = items.size
