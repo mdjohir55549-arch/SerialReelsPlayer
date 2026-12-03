@@ -450,7 +450,7 @@ class MainActivity : AppCompatActivity() {
         refreshGallery()
     }
 
-    private fun setImmersive(on: Boolean) {
+    override fun setImmersive(on: Boolean) {
         val c = WindowInsetsControllerCompat(window, window.decorView)
         if (on) {
             c.hide(WindowInsetsCompat.Type.systemBars())
