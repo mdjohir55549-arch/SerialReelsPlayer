@@ -1,31 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#000000">
 
-    <LinearLayout
-        android:id="@+id/topBar"
-        android:layout_width="0dp"
+    <androidx.viewpager2.widget.ViewPager2
+        android:id="@+id/viewPager"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <TextView
+        android:id="@+id/tvEmpty"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:background="#18191A"
+        android:layout_gravity="center"
+        android:text="ফোল্ডার বা ভিডিও সিলেক্ট করুন"
+        android:textColor="#B0B3B8"
+        android:textSize="14sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:layout_marginTop="32dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="10dp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        android:padding="10dp">
 
         <Button
             android:id="@+id/btnPickFolder"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:backgroundTint="#28A745"
+            android:backgroundTint="#CC28A745"
             android:text="ফোল্ডার সিলেক্ট"
             android:textColor="#FFFFFF"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <Space
@@ -35,116 +45,23 @@
         <Button
             android:id="@+id/btnPickVideos"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:backgroundTint="#1877F2"
+            android:backgroundTint="#CC1877F2"
             android:text="ভিডিও সিলেক্ট"
             android:textColor="#FFFFFF"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tvStatus"
-        android:layout_width="0dp"
+    <SeekBar
+        android:id="@+id/seekBar"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#111213"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="6dp"
-        android:text="ফোল্ডার বা ভিডিও সিলেক্ট করুন (নাম অনুযায়ী সিরিয়াল চলবে)"
-        android:textColor="#B0B3B8"
-        android:textSize="12sp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/topBar" />
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="6dp"
+        android:max="1000"
+        android:progressTint="#FFFFFF"
+        android:thumbTint="#FFFFFF" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/rvVideos"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:padding="6dp"
-        app:layout_constraintBottom_toTopOf="@id/playerContainer"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/tvStatus" />
-
-    <LinearLayout
-        android:id="@+id/playerContainer"
-        android:layout_width="0dp"
-        android:layout_height="310dp"
-        android:background="#0B0C0D"
-        android:orientation="vertical"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
-
-        <androidx.media3.ui.PlayerView
-            android:id="@+id/playerView"
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            app:use_controller="true" />
-
-        <TextView
-            android:id="@+id/tvNowPlaying"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:paddingHorizontal="12dp"
-            android:paddingTop="6dp"
-            android:text="কোনো ভিডিও চলছে না"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:padding="8dp">
-
-            <Button
-                android:id="@+id/btnPrev"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:backgroundTint="#2D2F31"
-                android:text="◀ আগেরটি"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
-
-            <Space
-                android:layout_width="6dp"
-                android:layout_height="1dp" />
-
-            <Button
-                android:id="@+id/btnNext"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:backgroundTint="#2D2F31"
-                android:text="পরেরটি ▶"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
-
-            <Space
-                android:layout_width="6dp"
-                android:layout_height="1dp" />
-
-            <Button
-                android:id="@+id/btnAutoNext"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1.2"
-                android:backgroundTint="#1877F2"
-                android:text="অটো: চালু"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
-        </LinearLayout>
-    </LinearLayout>
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+</FrameLayout>
