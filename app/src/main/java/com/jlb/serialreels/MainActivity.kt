@@ -30,6 +30,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -43,6 +44,9 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class VideoEntry(
     val id: Long,
@@ -131,11 +135,25 @@ class Library(ctx: Context) {
         meta.writeText(arr.toString())
     }
 
+    @Synchronized
+    fun appendEntry(entry: VideoEntry) {
+        val list = load()
+        list.add(entry)
+        saveAll(list)
+    }
+
     private fun copy(resolver: ContentResolver, src: Uri, dst: File) {
         val input = resolver.openInputStream(src) ?: throw IOException("open failed")
-        input.use { i ->
-            FileOutputStream(dst).use { o ->
-                i.copyTo(o)
+        val buf = ByteArray(64 * 1024)
+        input.buffered(64 * 1024).use { i ->
+            FileOutputStream(dst).buffered(64 * 1024).use { o ->
+                var read: Int
+                while (true) {
+                    read = i.read(buf)
+                    if (read == -1) break
+                    o.write(buf, 0, read)
+                }
+                o.flush()
             }
         }
     }
@@ -144,13 +162,15 @@ class Library(ctx: Context) {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(video.absolutePath)
-            val bmp = r.getFrameAtTime(500000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: r.getFrameAtTime(0)
+            val bmp = r.getFrameAtTime(200000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             if (bmp != null) {
-                val w = 270
+                val w = 240
                 val h = (bmp.height * (w.toFloat() / bmp.width)).toInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
-                FileOutputStream(out).use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                val scaled = Bitmap.createScaledBitmap(bmp, w, h, false)
+                FileOutputStream(out).use { scaled.compress(Bitmap.CompressFormat.JPEG, 75, it) }
+                if (scaled !== bmp) scaled.recycle()
+                bmp.recycle()
             }
         } catch (e: Exception) {
         } finally {
@@ -170,7 +190,8 @@ class Library(ctx: Context) {
         musicName: String?,
         title: String,
         desc: String,
-        mute: Boolean
+        mute: Boolean,
+        sharedMusicFile: File? = null
     ) {
         val id = newId()
         val vFile = File(vDir, "$id.${extOf(displayName, "mp4")}")
@@ -178,25 +199,39 @@ class Library(ctx: Context) {
         var mFile: File? = null
         try {
             copy(resolver, src, vFile)
-            if (music != null) {
+            if (sharedMusicFile != null && sharedMusicFile.exists()) {
+                val mf = File(mDir, "${id}_m.${extOf(musicName, "mp3")}")
+                mFile = mf
+                sharedMusicFile.inputStream().buffered(64 * 1024).use { i ->
+                    FileOutputStream(mf).buffered(64 * 1024).use { o -> i.copyTo(o, 64 * 1024) }
+                }
+            } else if (music != null) {
                 val mf = File(mDir, "${id}_m.${extOf(musicName, "mp3")}")
                 mFile = mf
                 copy(resolver, music, mf)
             }
             val thumb = makeThumb(vFile, tFile)
-            val list = load()
-            list.add(
-                VideoEntry(
-                    id, vFile.name, Uri.fromFile(vFile), title, desc, mute,
-                    mFile?.let { Uri.fromFile(it) }, thumb
-                )
+            val entry = VideoEntry(
+                id, vFile.name, Uri.fromFile(vFile), title, desc, mute,
+                mFile?.let { Uri.fromFile(it) }, thumb
             )
-            saveAll(list)
+            appendEntry(entry)
         } catch (e: Exception) {
             vFile.delete()
-            mFile?.delete()
+            if (mFile != sharedMusicFile) mFile?.delete()
             tFile.delete()
             throw e
+        }
+    }
+
+    fun prepareTempMusic(resolver: ContentResolver, music: Uri, musicName: String?): File? {
+        val temp = File(mDir, "tmp_${System.nanoTime()}.${extOf(musicName, "mp3")}")
+        return try {
+            copy(resolver, music, temp)
+            temp
+        } catch (_: Exception) {
+            temp.delete()
+            null
         }
     }
 
@@ -244,6 +279,7 @@ class MainActivity : AppCompatActivity() {
     private val reelList = mutableListOf<VideoEntry>()
     private var currentIndex = -1
     private var userSeeking = false
+    private var currentMusicUri: Uri? = null
 
     private var pendingVideos: List<Uri> = emptyList()
     private var pendingMusic: Uri? = null
@@ -254,7 +290,7 @@ class MainActivity : AppCompatActivity() {
     private val progressRunnable = object : Runnable {
         override fun run() {
             updateProgress()
-            handler.postDelayed(this, 250)
+            handler.postDelayed(this, 200)
         }
     }
 
@@ -329,6 +365,7 @@ class MainActivity : AppCompatActivity() {
         musicPlayer = ExoPlayer.Builder(this).build()
 
         rvGallery.layoutManager = GridLayoutManager(this, 3)
+        rvGallery.setItemViewCacheSize(12)
         rvGallery.adapter = ThumbAdapter(
             libraryItems,
             { pos -> openReels(libraryItems, pos) },
@@ -336,7 +373,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         viewPager.orientation = ViewPager2.ORIENTATION_VERTICAL
-        viewPager.offscreenPageLimit = 1
+        viewPager.offscreenPageLimit = 2
         viewPager.adapter = VideoAdapter(
             reelList,
             { togglePlayPause() },
@@ -444,6 +481,7 @@ class MainActivity : AppCompatActivity() {
     private fun showGallery() {
         player.pause()
         musicPlayer.pause()
+        currentMusicUri = null
         reelsLayout.visibility = View.GONE
         galleryLayout.visibility = View.VISIBLE
         setImmersive(false)
@@ -556,22 +594,40 @@ class MainActivity : AppCompatActivity() {
         val musicName = if (music != null) queryDisplayName(music) else null
 
         Thread {
-            var ok = 0
-            var fail = 0
-            for ((i, uri) in uris.withIndex()) {
-                try {
-                    val name = queryDisplayName(uri) ?: "video.mp4"
-                    val base = name.substringBeforeLast('.', name)
-                    val itemTitle = if (uris.size == 1 && title.isNotEmpty()) title else base
-                    library.addItem(contentResolver, uri, name, music, musicName, itemTitle, desc, mute)
-                    ok++
-                } catch (e: Exception) {
-                    fail++
-                }
-                runOnUiThread {
-                    tvBusy.text = "ইম্পোর্ট হচ্ছে... ${i + 1}/${uris.size}"
+            val sharedMusic = if (music != null) library.prepareTempMusic(contentResolver, music, musicName) else null
+            val workers = Executors.newFixedThreadPool(3)
+            val doneCount = AtomicInteger(0)
+            val okCount = AtomicInteger(0)
+            val failCount = AtomicInteger(0)
+
+            for (uri in uris) {
+                workers.submit {
+                    try {
+                        val name = queryDisplayName(uri) ?: "video.mp4"
+                        val base = name.substringBeforeLast('.', name)
+                        val itemTitle = if (uris.size == 1 && title.isNotEmpty()) title else base
+                        library.addItem(
+                            contentResolver, uri, name, music, musicName,
+                            itemTitle, desc, mute, sharedMusic
+                        )
+                        okCount.incrementAndGet()
+                    } catch (e: Exception) {
+                        failCount.incrementAndGet()
+                    }
+                    val now = doneCount.incrementAndGet()
+                    runOnUiThread {
+                        tvBusy.text = "ইম্পোর্ট হচ্ছে... $now/${uris.size}"
+                    }
                 }
             }
+
+            workers.shutdown()
+            workers.awaitTermination(10, TimeUnit.MINUTES)
+            sharedMusic?.delete()
+
+            val ok = okCount.get()
+            val fail = failCount.get()
+
             runOnUiThread {
                 tvBusy.visibility = View.GONE
                 val msg = if (fail == 0) "${ok}টি ভিডিও সেভ হয়েছে" else "${ok}টি হয়েছে, ${fail}টি হয়নি"
@@ -675,8 +731,16 @@ class MainActivity : AppCompatActivity() {
         galleryLayout.visibility = View.GONE
         reelsLayout.visibility = View.VISIBLE
         setImmersive(true)
+
         val s = start.coerceIn(0, reelList.size - 1)
         currentIndex = -1
+        currentMusicUri = null
+
+        player.stop()
+        player.setMediaItems(reelList.map { MediaItem.fromUri(it.uri) }, s, C.TIME_UNSET)
+        player.prepare()
+        player.playWhenReady = true
+
         viewPager.setCurrentItem(s, false)
         playAt(s)
     }
@@ -687,18 +751,31 @@ class MainActivity : AppCompatActivity() {
         seekBar.progress = 0
         val item = reelList[index]
 
-        player.setMediaItem(MediaItem.fromUri(item.uri))
+        if (player.mediaItemCount == reelList.size) {
+            if (player.currentMediaItemIndex != index) {
+                player.seekTo(index, C.TIME_UNSET)
+            }
+            player.playWhenReady = true
+        } else {
+            player.setMediaItem(MediaItem.fromUri(item.uri))
+            player.prepare()
+            player.playWhenReady = true
+        }
         player.volume = if (item.mute) 0f else 1f
-        player.prepare()
-        player.playWhenReady = true
 
         val music = item.musicUri
         if (music != null) {
-            musicPlayer.setMediaItem(MediaItem.fromUri(music))
-            musicPlayer.repeatMode = Player.REPEAT_MODE_ALL
-            musicPlayer.prepare()
-            musicPlayer.playWhenReady = true
+            if (music != currentMusicUri) {
+                currentMusicUri = music
+                musicPlayer.setMediaItem(MediaItem.fromUri(music))
+                musicPlayer.repeatMode = Player.REPEAT_MODE_ALL
+                musicPlayer.prepare()
+                musicPlayer.playWhenReady = true
+            } else if (!musicPlayer.playWhenReady) {
+                musicPlayer.play()
+            }
         } else {
+            currentMusicUri = null
             musicPlayer.stop()
             musicPlayer.clearMediaItems()
         }
