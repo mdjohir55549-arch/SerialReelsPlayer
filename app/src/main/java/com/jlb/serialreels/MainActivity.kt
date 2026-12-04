@@ -24,6 +24,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -309,7 +310,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     private val multiVideoPickerLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
             if (uris.isNotEmpty()) {
                 val items = uris.mapNotNull { uri ->
                     try {
@@ -329,7 +330,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     private val importVideoLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
             if (uris.isNotEmpty()) {
                 pendingVideos = uris
                 formVideoLabel?.text = "${uris.size}টি ভিডিও বাছা হয়েছে"
@@ -428,7 +429,9 @@ class MainActivity : AppCompatActivity() {
             folderPickerLauncher.launch(null)
         }
         findViewById<Button>(R.id.btnPickVideos).setOnClickListener {
-            multiVideoPickerLauncher.launch(arrayOf("video/*"))
+            multiVideoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
         }
         findViewById<Button>(R.id.tabGallery).setOnClickListener {
             rvGallery.scrollToPosition(0)
@@ -551,7 +554,9 @@ class MainActivity : AppCompatActivity() {
         formVideoLabel = v.findViewById(R.id.tvFormVideo)
         formMusicLabel = v.findViewById(R.id.tvFormMusic)
         v.findViewById<Button>(R.id.btnFormVideo).setOnClickListener {
-            importVideoLauncher.launch(arrayOf("video/*"))
+            importVideoLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+            )
         }
         v.findViewById<Button>(R.id.btnFormMusic).setOnClickListener {
             importMusicLauncher.launch(arrayOf("audio/*"))
