@@ -1,18 +1,18 @@
 package com.jlb.serialreels
 
-import android.content.ContentResolver
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
-import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.GestureDetector
@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -32,8 +33,13 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.widget.doAfterTextChanged
 import androidx.documentfile.provider.DocumentFile
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -42,231 +48,63 @@ import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
 import java.util.Locale
-
-data class VideoEntry(
-    val id: Long,
-    val name: String,
-    val uri: Uri,
-    val title: String,
-    val desc: String = "",
-    val mute: Boolean = false,
-    val musicUri: Uri? = null,
-    val thumb: File? = null,
-    val fav: Boolean = false
-)
-
-class Library(ctx: Context) {
-    private val root = File(ctx.filesDir, "library")
-    private val vDir = File(root, "videos")
-    private val mDir = File(root, "music")
-    private val tDir = File(root, "thumbs")
-    private val meta = File(root, "library.json")
-    private var lastId = 0L
-
-    init {
-        vDir.mkdirs()
-        mDir.mkdirs()
-        tDir.mkdirs()
-    }
-
-    @Synchronized
-    private fun newId(): Long {
-        var id = System.currentTimeMillis()
-        if (id <= lastId) id = lastId + 1
-        lastId = id
-        return id
-    }
-
-    private fun extOf(name: String?, fallback: String): String {
-        val e = (name ?: "").substringAfterLast('.', "").lowercase()
-        return if (e.isNotEmpty() && e.length <= 5 && e.all { it.isLetterOrDigit() }) e else fallback
-    }
-
-    @Synchronized
-    fun load(): MutableList<VideoEntry> {
-        val out = mutableListOf<VideoEntry>()
-        if (!meta.exists()) return out
-        try {
-            val arr = JSONArray(meta.readText())
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                val vf = File(vDir, o.getString("video"))
-                if (!vf.exists()) continue
-                val mName = o.optString("music", "")
-                val mf = if (mName.isNotEmpty()) File(mDir, mName) else null
-                val tName = o.optString("thumb", "")
-                val tf = if (tName.isNotEmpty()) File(tDir, tName) else null
-                out.add(
-                    VideoEntry(
-                        id = o.getLong("id"),
-                        name = o.getString("video"),
-                        uri = Uri.fromFile(vf),
-                        title = o.optString("title", ""),
-                        desc = o.optString("desc", ""),
-                        mute = o.optBoolean("mute", false),
-                        musicUri = if (mf != null && mf.exists()) Uri.fromFile(mf) else null,
-                        thumb = if (tf != null && tf.exists()) tf else null,
-                        fav = o.optBoolean("fav", false)
-                    )
-                )
-            }
-        } catch (e: Exception) {
-        }
-        return out
-    }
-
-    @Synchronized
-    private fun saveAll(list: List<VideoEntry>) {
-        val arr = JSONArray()
-        for (e in list) {
-            val o = JSONObject()
-            o.put("id", e.id)
-            o.put("video", e.name)
-            o.put("title", e.title)
-            o.put("desc", e.desc)
-            o.put("mute", e.mute)
-            o.put("music", e.musicUri?.lastPathSegment ?: "")
-            o.put("thumb", e.thumb?.name ?: "")
-            o.put("fav", e.fav)
-            arr.put(o)
-        }
-        meta.writeText(arr.toString())
-    }
-
-    private fun copy(resolver: ContentResolver, src: Uri, dst: File) {
-        val input = resolver.openInputStream(src) ?: throw IOException("open failed")
-        input.use { i ->
-            FileOutputStream(dst).use { o ->
-                i.copyTo(o)
-            }
-        }
-    }
-
-    private fun makeThumb(video: File, out: File): File? {
-        val r = MediaMetadataRetriever()
-        try {
-            r.setDataSource(video.absolutePath)
-            val bmp = r.getFrameAtTime(500000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: r.getFrameAtTime(0)
-            if (bmp != null) {
-                val w = 270
-                val h = (bmp.height * (w.toFloat() / bmp.width)).toInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
-                FileOutputStream(out).use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
-            }
-        } catch (e: Exception) {
-        } finally {
-            try {
-                r.release()
-            } catch (e: Exception) {
-            }
-        }
-        return if (out.exists()) out else null
-    }
-
-    fun addItem(
-        resolver: ContentResolver,
-        src: Uri,
-        displayName: String,
-        music: Uri?,
-        musicName: String?,
-        title: String,
-        desc: String,
-        mute: Boolean
-    ) {
-        val id = newId()
-        val vFile = File(vDir, "$id.${extOf(displayName, "mp4")}")
-        val tFile = File(tDir, "$id.jpg")
-        var mFile: File? = null
-        try {
-            copy(resolver, src, vFile)
-            if (music != null) {
-                val mf = File(mDir, "${id}_m.${extOf(musicName, "mp3")}")
-                mFile = mf
-                copy(resolver, music, mf)
-            }
-            val thumb = makeThumb(vFile, tFile)
-            val list = load()
-            list.add(
-                VideoEntry(
-                    id, vFile.name, Uri.fromFile(vFile), title, desc, mute,
-                    mFile?.let { Uri.fromFile(it) }, thumb
-                )
-            )
-            saveAll(list)
-        } catch (e: Exception) {
-            vFile.delete()
-            mFile?.delete()
-            tFile.delete()
-            throw e
-        }
-    }
-
-    fun updateInfo(id: Long, title: String, desc: String, mute: Boolean) {
-        val list = load().map {
-            if (it.id == id) it.copy(title = title, desc = desc, mute = mute) else it
-        }
-        saveAll(list)
-    }
-
-    fun setFav(id: Long, fav: Boolean) {
-        val list = load().map {
-            if (it.id == id) it.copy(fav = fav) else it
-        }
-        saveAll(list)
-    }
-
-    fun delete(id: Long) {
-        val list = load()
-        val target = list.firstOrNull { it.id == id } ?: return
-        File(vDir, target.name).delete()
-        target.musicUri?.path?.let { File(it).delete() }
-        target.thumb?.delete()
-        saveAll(list.filter { it.id != id })
-    }
-
-    fun usedBytes(): Long {
-        var sum = 0L
-        for (d in listOf(vDir, mDir, tDir)) {
-            d.listFiles()?.forEach { sum += it.length() }
-        }
-        return sum
-    }
-}
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var player: ExoPlayer
     private lateinit var musicPlayer: ExoPlayer
-    private lateinit var viewPager: ViewPager2
-    private lateinit var seekBar: SeekBar
+    private lateinit var library: Library
+    private lateinit var auth: Auth
+
     private lateinit var galleryLayout: View
     private lateinit var reelsLayout: View
+    private lateinit var loginLayout: View
+    private lateinit var viewPager: ViewPager2
+    private lateinit var seekBar: SeekBar
     private lateinit var rvGallery: RecyclerView
     private lateinit var tvEmpty: TextView
     private lateinit var tvCount: TextView
     private lateinit var tvStorage: TextView
     private lateinit var tvBusy: TextView
     private lateinit var tvSkip: TextView
-    private lateinit var sideButtons: View
+    private lateinit var tvTitle: TextView
+    private lateinit var tvLoginSub: TextView
+    private lateinit var tvLoginMsg: TextView
+    private lateinit var etUser: EditText
+    private lateinit var etPass: EditText
+    private lateinit var etPass2: EditText
+    private lateinit var etSearch: EditText
+    private lateinit var btnLogin: Button
+    private lateinit var btnFingerprint: Button
+    private lateinit var btnForgot: Button
+    private lateinit var btnSort: Button
     private lateinit var btnFav: Button
-    private lateinit var btnDownload: Button
     private lateinit var tabGallery: Button
     private lateinit var tabFav: Button
-    private lateinit var library: Library
+    private lateinit var tabReels: Button
+    private lateinit var sideButtons: View
+    private lateinit var searchRow: View
+    private lateinit var tabBar: View
+    private lateinit var selectBar: View
 
     private val libraryItems = mutableListOf<VideoEntry>()
     private val shownItems = mutableListOf<VideoEntry>()
     private val reelList = mutableListOf<VideoEntry>()
-    private var galleryFilterFav = false
+    private val selectedIds = mutableSetOf<Long>()
+
+    private var homeMode = 0
+    private var sortMode = 0
+    private var searchText = ""
+    private var selecting = false
     private var currentIndex = -1
     private var userSeeking = false
+    private var unlocked = false
+    private var lastLeft = 0L
+    private var skipLockOnce = false
+    private var pendingShare: List<Uri> = emptyList()
+    private var activeDialog: AlertDialog? = null
 
     private var pendingVideos: List<Uri> = emptyList()
     private var pendingMusic: Uri? = null
@@ -281,6 +119,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val hideSkip = Runnable { tvSkip.visibility = View.GONE }
+    private val lockTicker = object : Runnable {
+        override fun run() {
+            val left = auth.lockRemainingMs()
+            if (left > 0) {
+                btnLogin.isEnabled = false
+                tvLoginMsg.text = "অনেকবার ভুল হয়েছে। ${(left + 999) / 1000} সেকেন্ড পরে চেষ্টা করুন"
+                tvLoginMsg.visibility = View.VISIBLE
+                handler.postDelayed(this, 500)
+            } else if (!btnLogin.isEnabled) {
+                btnLogin.isEnabled = true
+                tvLoginMsg.visibility = View.GONE
+            }
+        }
+    }
 
     private val folderPickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
@@ -332,6 +184,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val backupLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+            if (uri != null) runBackup(uri)
+        }
+
+    private val restoreLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+            if (uri != null) runRestore(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -340,6 +202,7 @@ class MainActivity : AppCompatActivity() {
 
         galleryLayout = findViewById(R.id.galleryLayout)
         reelsLayout = findViewById(R.id.reelsLayout)
+        loginLayout = findViewById(R.id.loginLayout)
         viewPager = findViewById(R.id.viewPager)
         seekBar = findViewById(R.id.seekBar)
         rvGallery = findViewById(R.id.rvGallery)
@@ -348,21 +211,40 @@ class MainActivity : AppCompatActivity() {
         tvStorage = findViewById(R.id.tvStorage)
         tvBusy = findViewById(R.id.tvBusy)
         tvSkip = findViewById(R.id.tvSkip)
-        sideButtons = findViewById(R.id.sideButtons)
+        tvTitle = findViewById(R.id.tvTitle)
+        tvLoginSub = findViewById(R.id.tvLoginSub)
+        tvLoginMsg = findViewById(R.id.tvLoginMsg)
+        etUser = findViewById(R.id.etUser)
+        etPass = findViewById(R.id.etPass)
+        etPass2 = findViewById(R.id.etPass2)
+        etSearch = findViewById(R.id.etSearch)
+        btnLogin = findViewById(R.id.btnLogin)
+        btnFingerprint = findViewById(R.id.btnFingerprint)
+        btnForgot = findViewById(R.id.btnForgot)
+        btnSort = findViewById(R.id.btnSort)
         btnFav = findViewById(R.id.btnFav)
-        btnDownload = findViewById(R.id.btnDownload)
         tabGallery = findViewById(R.id.tabGallery)
         tabFav = findViewById(R.id.tabFav)
+        tabReels = findViewById(R.id.tabReels)
+        sideButtons = findViewById(R.id.sideButtons)
+        searchRow = findViewById(R.id.searchRow)
+        tabBar = findViewById(R.id.tabBar)
+        selectBar = findViewById(R.id.selectBar)
 
         library = Library(this)
+        auth = Auth(this)
+        applySecure()
+
         player = ExoPlayer.Builder(this).build()
         musicPlayer = ExoPlayer.Builder(this).build()
 
         rvGallery.layoutManager = GridLayoutManager(this, 3)
         rvGallery.adapter = ThumbAdapter(
             shownItems,
-            { pos -> openReels(shownItems, pos) },
-            { pos -> showItemOptions(shownItems[pos]) }
+            { selecting },
+            { id -> selectedIds.contains(id) },
+            { pos -> onThumbClick(pos) },
+            { pos -> onThumbLong(pos) }
         )
 
         viewPager.orientation = ViewPager2.ORIENTATION_VERTICAL
@@ -419,78 +301,563 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnImport).setOnClickListener { showImportForm() }
         findViewById<Button>(R.id.btnPickFolder).setOnClickListener {
+            skipLockOnce = true
             folderPickerLauncher.launch(null)
         }
         findViewById<Button>(R.id.btnPickVideos).setOnClickListener {
+            skipLockOnce = true
             multiVideoPickerLauncher.launch(arrayOf("video/*"))
         }
+
         tabGallery.setOnClickListener {
-            galleryFilterFav = false
-            refreshGallery()
+            exitSelection()
+            homeMode = 1
+            refreshHome()
             rvGallery.scrollToPosition(0)
         }
         tabFav.setOnClickListener {
-            galleryFilterFav = true
-            refreshGallery()
+            exitSelection()
+            homeMode = 2
+            refreshHome()
             rvGallery.scrollToPosition(0)
         }
-        findViewById<Button>(R.id.tabReels).setOnClickListener {
+        tabReels.setOnClickListener {
+            exitSelection()
             if (libraryItems.isNotEmpty()) {
-                openReels(libraryItems, 0)
+                openReels(libraryItems.toList(), 0)
             } else {
                 Toast.makeText(this, "আগে + ইম্পোর্ট দিয়ে ভিডিও যোগ করুন", Toast.LENGTH_SHORT).show()
             }
         }
-        findViewById<Button>(R.id.btnBack).setOnClickListener { showGallery() }
-        btnFav.setOnClickListener { toggleFav() }
-        btnDownload.setOnClickListener {
-            val item = reelList.getOrNull(currentIndex)
-            if (item != null) downloadToPhone(item)
+
+        tvTitle.setOnLongClickListener {
+            showSettings()
+            true
         }
+
+        etSearch.doAfterTextChanged {
+            searchText = it?.toString() ?: ""
+            refreshHome(false)
+        }
+        btnSort.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("সাজান")
+                .setItems(arrayOf("নাম অনুযায়ী", "নতুন আগে", "পুরনো আগে")) { _, which ->
+                    sortMode = which
+                    refreshHome(false)
+                }
+                .showT()
+        }
+
+        findViewById<Button>(R.id.btnSelAll).setOnClickListener {
+            selectedIds.clear()
+            selectedIds.addAll(shownItems.map { it.id })
+            refreshHome(false)
+        }
+        findViewById<Button>(R.id.btnSelFav).setOnClickListener {
+            val chosen = shownItems.filter { selectedIds.contains(it.id) }
+            if (chosen.isNotEmpty()) {
+                val makeFav = !chosen.all { it.fav }
+                library.setFav(chosen.map { it.id }, makeFav)
+                Toast.makeText(
+                    this,
+                    if (makeFav) "পছন্দের তালিকায় যোগ হয়েছে" else "পছন্দ থেকে বাদ দেওয়া হয়েছে",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            exitSelection()
+        }
+        findViewById<Button>(R.id.btnSelDown).setOnClickListener {
+            val chosen = shownItems.filter { selectedIds.contains(it.id) }
+            if (chosen.isNotEmpty()) downloadMany(chosen)
+            exitSelection()
+        }
+        findViewById<Button>(R.id.btnSelDel).setOnClickListener {
+            confirmTrash(shownItems.filter { selectedIds.contains(it.id) }.map { it.id })
+        }
+        findViewById<Button>(R.id.btnSelCancel).setOnClickListener { exitSelection() }
+
+        findViewById<Button>(R.id.btnBack).setOnClickListener { showHome() }
+        btnFav.setOnClickListener { toggleFav() }
+        findViewById<Button>(R.id.btnInfo).setOnClickListener {
+            val item = reelList.getOrNull(currentIndex)
+            if (item != null) showInfo(item)
+        }
+        findViewById<Button>(R.id.btnDownload).setOnClickListener {
+            val item = reelList.getOrNull(currentIndex)
+            if (item != null) downloadMany(listOf(item))
+        }
+
+        btnLogin.setOnClickListener { onLoginClick() }
+        btnForgot.setOnClickListener { showCredentialsDialog(true) }
+        btnFingerprint.setOnClickListener { tryFingerprintLogin() }
+
+        addOnNewIntentListener { i -> onShareIntent(i) }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (reelsLayout.visibility == View.VISIBLE) {
-                    showGallery()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                when {
+                    loginLayout.visibility == View.VISIBLE -> finish()
+                    reelsLayout.visibility == View.VISIBLE -> showHome()
+                    selecting -> exitSelection()
+                    else -> {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
                 }
             }
         })
 
         handler.post(progressRunnable)
-        refreshGallery()
+        Thread { library.purgeOld(7) }.start()
+        pendingShare = sharedUris(intent)
+        showLogin()
     }
 
-    // ---------- গ্যালারি ----------
+    // ---------- লগইন ----------
 
-    private fun refreshGallery() {
-        val items = library.load().sortedWith { a, b -> compareNatural(a.title, b.title) }
-        libraryItems.clear()
-        libraryItems.addAll(items)
+    private fun showLogin() {
+        unlocked = false
+        activeDialog?.dismiss()
+        player.pause()
+        musicPlayer.pause()
+        tvSkip.visibility = View.GONE
+        reelsLayout.visibility = View.GONE
+        galleryLayout.visibility = View.VISIBLE
+        applyImmersive(false)
+        exitSelection()
+        homeMode = 0
+        refreshHome()
+
+        val setup = !auth.isSetUp()
+        etUser.setText("")
+        etPass.setText("")
+        etPass2.setText("")
+        tvLoginSub.text = if (setup) "নতুন ইউজারনেম ও পাসওয়ার্ড বানান" else "লগইন করুন"
+        etPass2.visibility = if (setup) View.VISIBLE else View.GONE
+        btnLogin.text = if (setup) "সেভ করুন" else "লগইন"
+        btnForgot.visibility = if (setup) View.GONE else View.VISIBLE
+        val fp = !setup && auth.fingerprint
+        btnFingerprint.visibility = if (fp) View.VISIBLE else View.GONE
+        tvLoginMsg.visibility = View.GONE
+        btnLogin.isEnabled = true
+        loginLayout.visibility = View.VISIBLE
+        handler.removeCallbacks(lockTicker)
+        handler.post(lockTicker)
+        if (fp) {
+            handler.postDelayed({ tryFingerprintLogin() }, 400)
+        }
+    }
+
+    private fun loginMsg(text: String) {
+        tvLoginMsg.text = text
+        tvLoginMsg.visibility = View.VISIBLE
+    }
+
+    private fun onLoginClick() {
+        val user = etUser.text.toString().trim()
+        val pass = etPass.text.toString()
+        if (!auth.isSetUp()) {
+            val pass2 = etPass2.text.toString()
+            when {
+                user.length < 3 -> loginMsg("ইউজারনেম কমপক্ষে ৩ অক্ষরের হতে হবে")
+                pass.length < 4 -> loginMsg("পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে")
+                pass != pass2 -> loginMsg("দুই পাসওয়ার্ড মেলেনি")
+                else -> {
+                    auth.setCredentials(user, pass)
+                    val code = auth.newRecoveryCode()
+                    showRecoveryCode(code) { unlock() }
+                }
+            }
+            return
+        }
+        if (auth.lockRemainingMs() > 0) return
+        if (auth.verify(user, pass)) {
+            auth.clearFails()
+            unlock()
+        } else {
+            val locked = auth.registerFail()
+            if (locked) {
+                handler.removeCallbacks(lockTicker)
+                handler.post(lockTicker)
+            } else {
+                loginMsg("ইউজারনেম বা পাসওয়ার্ড ভুল। আর ${auth.failsLeft()}বার চেষ্টা করতে পারবেন")
+            }
+        }
+    }
+
+    private fun unlock() {
+        unlocked = true
+        loginLayout.visibility = View.GONE
+        hideKeyboard()
+        etUser.setText("")
+        etPass.setText("")
+        etPass2.setText("")
+        homeMode = 0
+        searchText = ""
+        etSearch.setText("")
+        refreshHome()
+        handler.post { takePendingShare() }
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(loginLayout.windowToken, 0)
+    }
+
+    private fun showRecoveryCode(code: String, onOk: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle("রিকভারি কোড")
+            .setMessage(
+                "আপনার রিকভারি কোড:\n\n$code\n\n" +
+                    "এটা এখনই কোথাও লিখে রাখুন। পাসওয়ার্ড ভুলে গেলে এই কোড দিয়ে নতুন পাসওয়ার্ড বানাতে পারবেন। " +
+                    "এই কোড আর দেখানো হবে না।"
+            )
+            .setCancelable(false)
+            .setPositiveButton("লিখে রেখেছি") { _, _ -> onOk() }
+            .showT()
+    }
+
+    private fun showCredentialsDialog(reset: Boolean) {
+        val v = layoutInflater.inflate(R.layout.dialog_credentials, null)
+        val etOld = v.findViewById<EditText>(R.id.etOld)
+        val etCode = v.findViewById<EditText>(R.id.etCode)
+        val etNewUser = v.findViewById<EditText>(R.id.etNewUser)
+        val etNewPass = v.findViewById<EditText>(R.id.etNewPass)
+        val etNewPass2 = v.findViewById<EditText>(R.id.etNewPass2)
+        if (reset) {
+            etOld.visibility = View.GONE
+        } else {
+            etCode.visibility = View.GONE
+        }
+        etNewUser.setText(auth.currentUser())
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (reset) "পাসওয়ার্ড রিসেট" else "ইউজারনেম/পাসওয়ার্ড বদলান")
+            .setView(v)
+            .setPositiveButton("সেভ করুন", null)
+            .setNegativeButton("বাতিল", null)
+            .showT()
+
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            val user = etNewUser.text.toString().trim()
+            val p1 = etNewPass.text.toString()
+            val p2 = etNewPass2.text.toString()
+            val err: String? = when {
+                reset && !auth.verifyRecovery(etCode.text.toString().trim()) -> "রিকভারি কোড ঠিক নয়"
+                !reset && !auth.verifyPassword(etOld.text.toString()) -> "পুরনো পাসওয়ার্ড ঠিক নয়"
+                user.length < 3 -> "ইউজারনেম কমপক্ষে ৩ অক্ষরের হতে হবে"
+                p1.length < 4 -> "পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে"
+                p1 != p2 -> "দুই পাসওয়ার্ড মেলেনি"
+                else -> null
+            }
+            if (err != null) {
+                Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+            } else {
+                auth.setCredentials(user, p1)
+                dialog.dismiss()
+                if (reset) {
+                    auth.clearFails()
+                    handler.removeCallbacks(lockTicker)
+                    handler.post(lockTicker)
+                    val code = auth.newRecoveryCode()
+                    showRecoveryCode(code) {
+                        Toast.makeText(this, "নতুন পাসওয়ার্ড সেট হয়েছে, এবার লগইন করুন", Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    Toast.makeText(this, "বদলানো হয়েছে", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun promptFingerprint(onSuccess: () -> Unit, onFail: (String) -> Unit) {
+        val can = BiometricManager.from(this)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+        if (can != BiometricManager.BIOMETRIC_SUCCESS) {
+            onFail("এই ফোনে ফিঙ্গারপ্রিন্ট চালু নেই")
+            return
+        }
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                onSuccess()
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                onFail(errString.toString())
+            }
+        })
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("আনলক করুন")
+            .setNegativeButtonText("পাসওয়ার্ড দিন")
+            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun tryFingerprintLogin() {
+        if (unlocked || loginLayout.visibility != View.VISIBLE) return
+        promptFingerprint(
+            {
+                auth.clearFails()
+                unlock()
+            },
+            { _ -> }
+        )
+    }
+
+    private fun applySecure() {
+        if (auth.secureWindow) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    // ---------- সেটিংস ----------
+
+    private fun showSettings() {
+        if (!unlocked) return
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+
+        labels.add("ইউজারনেম/পাসওয়ার্ড বদলান")
+        actions.add({ showCredentialsDialog(false) })
+
+        labels.add("ফিঙ্গারপ্রিন্ট দিয়ে আনলক: ${if (auth.fingerprint) "চালু" else "বন্ধ"}")
+        actions.add({ toggleFingerprint() })
+
+        labels.add("রিসেন্ট অ্যাপে লুকান (স্ক্রিনশটও বন্ধ): ${if (auth.secureWindow) "চালু" else "বন্ধ"}")
+        actions.add({ toggleSecure() })
+
+        labels.add("ছদ্মবেশ (ক্যালকুলেটর নামে): ${if (auth.disguise) "চালু" else "বন্ধ"}")
+        actions.add({ setDisguise(!auth.disguise) })
+
+        labels.add("ব্যাকআপ করুন")
+        actions.add({
+            Toast.makeText(this, "একটা ফোল্ডার বাছুন (Download ফোল্ডার নয়, আলাদা ফোল্ডার ভালো)", Toast.LENGTH_LONG).show()
+            skipLockOnce = true
+            backupLauncher.launch(null)
+        })
+
+        labels.add("রিস্টোর করুন")
+        actions.add({
+            Toast.makeText(this, "SerialReelsBackup ফোল্ডারটা বাছুন", Toast.LENGTH_LONG).show()
+            skipLockOnce = true
+            restoreLauncher.launch(null)
+        })
+
+        labels.add("ট্র্যাশ")
+        actions.add({ showTrash() })
+
+        AlertDialog.Builder(this)
+            .setTitle("সেটিংস")
+            .setItems(labels.toTypedArray()) { _, which -> actions[which]() }
+            .showT()
+    }
+
+    private fun toggleFingerprint() {
+        if (auth.fingerprint) {
+            auth.fingerprint = false
+            Toast.makeText(this, "ফিঙ্গারপ্রিন্ট আনলক বন্ধ হয়েছে", Toast.LENGTH_SHORT).show()
+        } else {
+            promptFingerprint(
+                {
+                    auth.fingerprint = true
+                    Toast.makeText(this, "ফিঙ্গারপ্রিন্ট আনলক চালু হয়েছে", Toast.LENGTH_SHORT).show()
+                },
+                { msg ->
+                    Toast.makeText(this, "চালু করা যায়নি: $msg", Toast.LENGTH_LONG).show()
+                }
+            )
+        }
+    }
+
+    private fun toggleSecure() {
+        auth.secureWindow = !auth.secureWindow
+        applySecure()
+        Toast.makeText(
+            this,
+            if (auth.secureWindow) "চালু: রিসেন্ট অ্যাপে লুকাবে, স্ক্রিনশট নেওয়া যাবে না" else "বন্ধ করা হয়েছে",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    private fun setDisguise(on: Boolean) {
+        val pm = packageManager
+        val main = ComponentName(packageName, "$packageName.AliasMain")
+        val calc = ComponentName(packageName, "$packageName.AliasCalc")
+        val enable = if (on) calc else main
+        val disable = if (on) main else calc
+        pm.setComponentEnabledSetting(
+            enable,
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP
+        )
+        pm.setComponentEnabledSetting(
+            disable,
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP
+        )
+        auth.disguise = on
+        Toast.makeText(
+            this,
+            if (on) "ছদ্মবেশ চালু। কিছুক্ষণ পরে হোম স্ক্রিনে ক্যালকুলেটর নামে দেখাবে" else "ছদ্মবেশ বন্ধ। কিছুক্ষণ পরে আসল নামে ফিরবে",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    // ---------- ট্র্যাশ ----------
+
+    private fun showTrash() {
+        val items = library.loadTrash().sortedByDescending { it.deletedAt }
+        if (items.isEmpty()) {
+            Toast.makeText(this, "ট্র্যাশ খালি", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val now = System.currentTimeMillis()
+        val labels = items.map {
+            val daysLeft = 7 - ((now - it.deletedAt) / 86400000L).toInt()
+            "${it.title} (${maxOf(daysLeft, 1)} দিন বাকি)"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("ট্র্যাশ (${items.size}টি)")
+            .setItems(labels) { _, which -> showTrashItemOptions(items[which]) }
+            .setPositiveButton("সব খালি করুন") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("ট্র্যাশ খালি করবেন?")
+                    .setMessage("ভিডিওগুলো চিরতরে মুছে যাবে, আর ফেরানো যাবে না।")
+                    .setPositiveButton("খালি করুন") { _, _ ->
+                        library.emptyTrash()
+                        refreshHome()
+                    }
+                    .setNegativeButton("না", null)
+                    .showT()
+            }
+            .setNegativeButton("বন্ধ", null)
+            .showT()
+    }
+
+    private fun showTrashItemOptions(item: VideoEntry) {
+        AlertDialog.Builder(this)
+            .setTitle(item.title)
+            .setItems(arrayOf("ফিরিয়ে আনুন", "চিরতরে মুছুন")) { _, which ->
+                if (which == 0) {
+                    library.restore(item.id)
+                    refreshHome()
+                    Toast.makeText(this, "ফিরিয়ে আনা হয়েছে", Toast.LENGTH_SHORT).show()
+                } else {
+                    AlertDialog.Builder(this)
+                        .setTitle("চিরতরে মুছবেন?")
+                        .setMessage("এটা আর ফেরানো যাবে না।")
+                        .setPositiveButton("মুছুন") { _, _ ->
+                            library.deleteForever(listOf(item.id))
+                            refreshHome()
+                        }
+                        .setNegativeButton("না", null)
+                        .showT()
+                }
+            }
+            .showT()
+    }
+
+    // ---------- ব্যাকআপ / রিস্টোর ----------
+
+    private fun runBackup(treeUri: Uri) {
+        val dir = DocumentFile.fromTreeUri(this, treeUri) ?: return
+        tvBusy.text = "ব্যাকআপ হচ্ছে..."
+        tvBusy.visibility = View.VISIBLE
+        Thread {
+            val msg = try {
+                val n = library.backupTo(contentResolver, dir) { d, t ->
+                    runOnUiThread { tvBusy.text = "ব্যাকআপ হচ্ছে... $d/$t" }
+                }
+                "${n}টি ভিডিওর ব্যাকআপ হয়েছে (SerialReelsBackup ফোল্ডারে)"
+            } catch (e: Exception) {
+                "ব্যাকআপ হয়নি। ফোল্ডার বা ফোনের জায়গা পরীক্ষা করুন"
+            }
+            runOnUiThread {
+                tvBusy.visibility = View.GONE
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
+    private fun runRestore(treeUri: Uri) {
+        val dir = DocumentFile.fromTreeUri(this, treeUri) ?: return
+        tvBusy.text = "রিস্টোর হচ্ছে..."
+        tvBusy.visibility = View.VISIBLE
+        Thread {
+            val msg = try {
+                val n = library.restoreFrom(contentResolver, dir) { d, t ->
+                    runOnUiThread { tvBusy.text = "রিস্টোর হচ্ছে... $d/$t" }
+                }
+                if (n > 0) "${n}টি ভিডিও ফিরে এসেছে" else "নতুন কোনো ভিডিও পাওয়া যায়নি"
+            } catch (e: Exception) {
+                "ব্যাকআপ পাওয়া যায়নি। SerialReelsBackup ফোল্ডার বা তার বাইরের ফোল্ডার বাছুন"
+            }
+            runOnUiThread {
+                tvBusy.visibility = View.GONE
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                refreshHome()
+            }
+        }.start()
+    }
+
+    // ---------- হোম / গ্যালারি ----------
+
+    private fun refreshHome(reload: Boolean = true) {
+        if (reload) {
+            val all = library.load().sortedWith { a, b -> compareNatural(a.title, b.title) }
+            libraryItems.clear()
+            libraryItems.addAll(all)
+            val free = StatFs(filesDir.path).availableBytes
+            tvStorage.text = "ব্যবহৃত: ${fmtBytes(library.usedBytes())} | খালি: ${fmtBytes(free)}"
+        }
+
+        val base: List<VideoEntry> = if (homeMode == 2) libraryItems.filter { it.fav } else libraryItems
+        var list: List<VideoEntry> = base
+        val q = searchText.trim().lowercase()
+        if (q.isNotEmpty()) {
+            list = list.filter { it.title.lowercase().contains(q) }
+        }
+        list = when (sortMode) {
+            1 -> list.sortedByDescending { it.id }
+            2 -> list.sortedBy { it.id }
+            else -> list
+        }
         shownItems.clear()
-        shownItems.addAll(if (galleryFilterFav) items.filter { it.fav } else items)
+        if (homeMode != 0) shownItems.addAll(list)
+        selectedIds.retainAll(shownItems.map { it.id }.toSet())
+
+        rvGallery.visibility = if (homeMode == 0) View.GONE else View.VISIBLE
+        searchRow.visibility = if (homeMode == 0) View.GONE else View.VISIBLE
         rvGallery.adapter?.notifyDataSetChanged()
 
-        tvEmpty.text = if (galleryFilterFav) {
-            "কোনো পছন্দের ভিডিও নেই। রিলসে ♡ চেপে পছন্দ করুন"
+        if (homeMode == 0) {
+            tvEmpty.visibility = View.GONE
         } else {
-            "কোনো ভিডিও সেভ করা নেই। + ইম্পোর্ট চেপে ভিডিও যোগ করুন"
+            tvEmpty.text = when {
+                q.isNotEmpty() -> "কিছু পাওয়া যায়নি"
+                homeMode == 2 -> "কোনো পছন্দের ভিডিও নেই। রিলসে ♡ চেপে পছন্দ করুন"
+                else -> "কোনো ভিডিও সেভ করা নেই। + ইম্পোর্ট চেপে ভিডিও যোগ করুন"
+            }
+            tvEmpty.visibility = if (shownItems.isEmpty()) View.VISIBLE else View.GONE
         }
-        tvEmpty.visibility = if (shownItems.isEmpty()) View.VISIBLE else View.GONE
-        tvCount.text = if (galleryFilterFav) {
-            "পছন্দের: ${shownItems.size}টি"
-        } else {
-            "রিলস: ${libraryItems.size}টি"
+
+        tvCount.text = when {
+            selecting -> "${selectedIds.size}টি বাছা হয়েছে"
+            homeMode == 2 -> "পছন্দের: ${base.size}টি"
+            else -> "রিলস: ${libraryItems.size}টি"
         }
-        val free = StatFs(filesDir.path).availableBytes
-        tvStorage.text = "ব্যবহৃত: ${fmtBytes(library.usedBytes())} | খালি: ${fmtBytes(free)}"
+        btnSort.text = "সাজান: " + arrayOf("নাম", "নতুন আগে", "পুরনো আগে")[sortMode]
 
         val active = 0xFF6AA6FF.toInt()
         val idle = 0xFFB0B3B8.toInt()
-        tabGallery.setTextColor(if (galleryFilterFav) idle else active)
-        tabFav.setTextColor(if (galleryFilterFav) active else idle)
+        tabGallery.setTextColor(if (homeMode == 1) active else idle)
+        tabFav.setTextColor(if (homeMode == 2) active else idle)
+        tabReels.setTextColor(idle)
     }
 
     private fun fmtBytes(b: Long): String {
@@ -501,14 +868,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showGallery() {
+    private fun showHome() {
         player.pause()
         musicPlayer.pause()
         tvSkip.visibility = View.GONE
         reelsLayout.visibility = View.GONE
         galleryLayout.visibility = View.VISIBLE
         applyImmersive(false)
-        refreshGallery()
+        refreshHome()
     }
 
     private fun applyImmersive(on: Boolean) {
@@ -521,33 +888,85 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun onThumbClick(pos: Int) {
+        val item = shownItems.getOrNull(pos) ?: return
+        if (selecting) {
+            toggleSelect(item.id)
+        } else {
+            openReels(shownItems.toList(), pos)
+        }
+    }
+
+    private fun onThumbLong(pos: Int) {
+        val item = shownItems.getOrNull(pos) ?: return
+        if (selecting) {
+            toggleSelect(item.id)
+        } else {
+            showItemOptions(item)
+        }
+    }
+
+    private fun toggleSelect(id: Long) {
+        if (selectedIds.contains(id)) {
+            selectedIds.remove(id)
+        } else {
+            selectedIds.add(id)
+        }
+        refreshHome(false)
+    }
+
+    private fun enterSelection(first: VideoEntry?) {
+        selecting = true
+        selectedIds.clear()
+        if (first != null) selectedIds.add(first.id)
+        tabBar.visibility = View.GONE
+        selectBar.visibility = View.VISIBLE
+        refreshHome(false)
+    }
+
+    private fun exitSelection() {
+        if (!selecting) return
+        selecting = false
+        selectedIds.clear()
+        selectBar.visibility = View.GONE
+        tabBar.visibility = View.VISIBLE
+        refreshHome()
+    }
+
     private fun showItemOptions(item: VideoEntry) {
         val favLabel = if (item.fav) "পছন্দ থেকে বাদ দিন" else "পছন্দের তালিকায় যোগ করুন"
         AlertDialog.Builder(this)
-            .setItems(arrayOf(favLabel, "ডাউনলোড (ফোনে সেভ)", "এডিট / রিনেইম", "ডিলিট")) { _, which ->
+            .setItems(
+                arrayOf("একাধিক বাছুন", favLabel, "ডাউনলোড (ফোনে সেভ)", "শেয়ার", "এডিট / রিনেইম", "ডিলিট")
+            ) { _, which ->
                 when (which) {
-                    0 -> {
-                        library.setFav(item.id, !item.fav)
-                        refreshGallery()
+                    0 -> enterSelection(item)
+                    1 -> {
+                        library.setFav(listOf(item.id), !item.fav)
+                        refreshHome()
                     }
-                    1 -> downloadToPhone(item)
-                    2 -> showEditForm(item)
-                    else -> confirmDelete(item)
+                    2 -> downloadMany(listOf(item))
+                    3 -> shareVideo(item)
+                    4 -> showEditForm(item)
+                    else -> confirmTrash(listOf(item.id))
                 }
             }
-            .show()
+            .showT()
     }
 
-    private fun confirmDelete(item: VideoEntry) {
+    private fun confirmTrash(ids: List<Long>) {
+        if (ids.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("ডিলিট করবেন?")
-            .setMessage("এই ভিডিওটা অ্যাপ থেকে মুছে যাবে।")
+            .setMessage(
+                "${ids.size}টি ভিডিও ট্র্যাশে যাবে। ৭ দিন পরে চিরতরে মুছে যাবে, তার আগে ট্র্যাশ থেকে ফিরিয়ে আনতে পারবেন।"
+            )
             .setPositiveButton("ডিলিট") { _, _ ->
-                library.delete(item.id)
-                refreshGallery()
+                library.trash(ids)
+                if (selecting) exitSelection() else refreshHome()
             }
             .setNegativeButton("না", null)
-            .show()
+            .showT()
     }
 
     private fun showEditForm(item: VideoEntry) {
@@ -565,13 +984,80 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("সেভ করুন") { _, _ ->
                 val t = etTitle.text.toString().trim().ifEmpty { item.title }
                 library.updateInfo(item.id, t, etDesc.text.toString(), cbMute.isChecked)
-                refreshGallery()
+                refreshHome()
             }
             .setNegativeButton("বাতিল", null)
-            .show()
+            .showT()
     }
 
-    // ---------- ডাউনলোড (ফোনের Movies/SerialReels ফোল্ডারে) ----------
+    private fun showInfo(item: VideoEntry) {
+        AlertDialog.Builder(this)
+            .setTitle(item.title)
+            .setMessage(if (item.desc.isBlank()) "ডেসক্রিপশন নেই" else item.desc)
+            .setPositiveButton("ঠিক আছে", null)
+            .showT()
+    }
+
+    // ---------- শেয়ার ----------
+
+    @Suppress("DEPRECATION")
+    private fun sharedUris(i: Intent?): List<Uri> {
+        if (i == null) return emptyList()
+        if (i.action == Intent.ACTION_SEND) {
+            val u: Uri? = if (Build.VERSION.SDK_INT >= 33) {
+                i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            return if (u != null) listOf(u) else emptyList()
+        }
+        if (i.action == Intent.ACTION_SEND_MULTIPLE) {
+            val l: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= 33) {
+                i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            return l ?: emptyList()
+        }
+        return emptyList()
+    }
+
+    private fun onShareIntent(i: Intent) {
+        val u = sharedUris(i)
+        if (u.isNotEmpty()) {
+            pendingShare = u
+            handler.post {
+                if (unlocked) takePendingShare()
+            }
+        }
+    }
+
+    private fun takePendingShare() {
+        val uris = pendingShare
+        pendingShare = emptyList()
+        if (uris.isNotEmpty()) showImportForm(uris)
+    }
+
+    private fun shareVideo(item: VideoEntry) {
+        if (item.uri.scheme != "file") {
+            Toast.makeText(this, "শুধু অ্যাপে সেভ করা ভিডিও শেয়ার করা যায়", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val f = File(item.uri.path ?: "")
+            val u = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+            val i = Intent(Intent.ACTION_SEND)
+            i.type = "video/*"
+            i.putExtra(Intent.EXTRA_STREAM, u)
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            skipLockOnce = true
+            startActivity(Intent.createChooser(i, "ভিডিও শেয়ার করুন"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "শেয়ার করা যায়নি", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---------- ডাউনলোড (Movies/SerialReels) ----------
 
     private fun mimeFor(ext: String): String = when (ext.lowercase()) {
         "mkv" -> "video/x-matroska"
@@ -583,8 +1069,45 @@ class MainActivity : AppCompatActivity() {
         else -> "video/mp4"
     }
 
-    private fun downloadToPhone(item: VideoEntry) {
-        if (item.id == 0L || item.uri.scheme != "file") {
+    private fun downloadOne(item: VideoEntry): Boolean {
+        var created: Uri? = null
+        try {
+            val src = File(item.uri.path ?: return false)
+            val ext = src.extension.ifEmpty { "mp4" }
+            val safeTitle = item.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifEmpty { "video" }
+            val values = ContentValues()
+            values.put(MediaStore.Video.Media.DISPLAY_NAME, "$safeTitle.$ext")
+            values.put(MediaStore.Video.Media.MIME_TYPE, mimeFor(ext))
+            values.put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SerialReels")
+            values.put(MediaStore.Video.Media.IS_PENDING, 1)
+
+            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val newUri = contentResolver.insert(collection, values) ?: return false
+            created = newUri
+            val out = contentResolver.openOutputStream(newUri)
+            if (out == null) {
+                contentResolver.delete(newUri, null, null)
+                return false
+            }
+            out.use { o ->
+                src.inputStream().use { i -> i.copyTo(o) }
+            }
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            contentResolver.update(newUri, values, null, null)
+            return true
+        } catch (e: Exception) {
+            try {
+                created?.let { contentResolver.delete(it, null, null) }
+            } catch (e2: Exception) {
+            }
+            return false
+        }
+    }
+
+    private fun downloadMany(items: List<VideoEntry>) {
+        val files = items.filter { it.id != 0L && it.uri.scheme == "file" }
+        if (files.isEmpty()) {
             Toast.makeText(this, "শুধু অ্যাপে সেভ করা ভিডিও ডাউনলোড করা যায়", Toast.LENGTH_SHORT).show()
             return
         }
@@ -592,50 +1115,22 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "এই সুবিধা Android 10 বা তার পরের ফোনে কাজ করে", Toast.LENGTH_LONG).show()
             return
         }
-        Toast.makeText(this, "ডাউনলোড হচ্ছে...", Toast.LENGTH_SHORT).show()
-
+        tvBusy.text = "ডাউনলোড হচ্ছে... 0/${files.size}"
+        tvBusy.visibility = View.VISIBLE
         Thread {
-            var ok = false
-            var created: Uri? = null
-            try {
-                val src = File(item.uri.path ?: "")
-                val ext = src.extension.ifEmpty { "mp4" }
-                val safeTitle = item.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifEmpty { "video" }
-                val values = ContentValues()
-                values.put(MediaStore.Video.Media.DISPLAY_NAME, "$safeTitle.$ext")
-                values.put(MediaStore.Video.Media.MIME_TYPE, mimeFor(ext))
-                values.put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SerialReels")
-                values.put(MediaStore.Video.Media.IS_PENDING, 1)
-
-                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-                val newUri = contentResolver.insert(collection, values)
-                created = newUri
-                if (newUri != null) {
-                    val out = contentResolver.openOutputStream(newUri)
-                    if (out != null) {
-                        out.use { o ->
-                            src.inputStream().use { i -> i.copyTo(o) }
-                        }
-                        values.clear()
-                        values.put(MediaStore.Video.Media.IS_PENDING, 0)
-                        contentResolver.update(newUri, values, null, null)
-                        ok = true
-                    }
-                }
-            } catch (e: Exception) {
-                ok = false
-            }
-            if (!ok) {
-                try {
-                    created?.let { contentResolver.delete(it, null, null) }
-                } catch (e: Exception) {
+            var ok = 0
+            for ((i, item) in files.withIndex()) {
+                if (downloadOne(item)) ok++
+                runOnUiThread {
+                    tvBusy.text = "ডাউনলোড হচ্ছে... ${i + 1}/${files.size}"
                 }
             }
             runOnUiThread {
-                val msg = if (ok) {
-                    "ফোনের Movies/SerialReels ফোল্ডারে সেভ হয়েছে"
+                tvBusy.visibility = View.GONE
+                val msg = if (ok == files.size) {
+                    "${ok}টি ভিডিও Movies/SerialReels ফোল্ডারে সেভ হয়েছে"
                 } else {
-                    "ডাউনলোড হয়নি। ফোনে জায়গা আছে কিনা দেখুন"
+                    "${ok}টি হয়েছে, ${files.size - ok}টি হয়নি। ফোনে জায়গা আছে কিনা দেখুন"
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
@@ -644,19 +1139,24 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- ইম্পোর্ট ----------
 
-    private fun showImportForm() {
-        pendingVideos = emptyList()
+    private fun showImportForm(preset: List<Uri> = emptyList()) {
+        pendingVideos = preset
         pendingMusic = null
         val v = layoutInflater.inflate(R.layout.dialog_reel_form, null)
         val etTitle = v.findViewById<EditText>(R.id.etTitle)
         val etDesc = v.findViewById<EditText>(R.id.etDesc)
         val cbMute = v.findViewById<CheckBox>(R.id.cbMute)
-        formVideoLabel = v.findViewById(R.id.tvFormVideo)
-        formMusicLabel = v.findViewById(R.id.tvFormMusic)
+        formVideoLabel = v.findViewById<TextView>(R.id.tvFormVideo)
+        formMusicLabel = v.findViewById<TextView>(R.id.tvFormMusic)
+        if (preset.isNotEmpty()) {
+            formVideoLabel?.text = "${preset.size}টি ভিডিও বাছা হয়েছে"
+        }
         v.findViewById<Button>(R.id.btnFormVideo).setOnClickListener {
+            skipLockOnce = true
             importVideoLauncher.launch(arrayOf("video/*"))
         }
         v.findViewById<Button>(R.id.btnFormMusic).setOnClickListener {
+            skipLockOnce = true
             importMusicLauncher.launch(arrayOf("audio/*"))
         }
 
@@ -669,7 +1169,7 @@ class MainActivity : AppCompatActivity() {
                 formVideoLabel = null
                 formMusicLabel = null
             }
-            .show()
+            .showT()
 
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
             if (pendingVideos.isEmpty()) {
@@ -717,7 +1217,7 @@ class MainActivity : AppCompatActivity() {
                 tvBusy.visibility = View.GONE
                 val msg = if (fail == 0) "${ok}টি ভিডিও সেভ হয়েছে" else "${ok}টি হয়েছে, ${fail}টি হয়নি"
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                refreshGallery()
+                refreshHome()
             }
         }.start()
     }
@@ -848,6 +1348,15 @@ class MainActivity : AppCompatActivity() {
         viewPager.post { attachPlayer(index) }
     }
 
+    private fun attachPlayer(position: Int) {
+        val rv = viewPager.getChildAt(0) as? RecyclerView ?: return
+        for (i in 0 until rv.childCount) {
+            val holder = rv.getChildViewHolder(rv.getChildAt(i)) as? VideoAdapter.VH ?: continue
+            holder.playerView.player =
+                if (holder.bindingAdapterPosition == position) player else null
+        }
+    }
+
     private fun updateSideButtons() {
         val item = reelList.getOrNull(currentIndex)
         if (item == null || item.id == 0L) {
@@ -863,7 +1372,7 @@ class MainActivity : AppCompatActivity() {
         val item = reelList.getOrNull(currentIndex) ?: return
         if (item.id == 0L) return
         val newFav = !item.fav
-        library.setFav(item.id, newFav)
+        library.setFav(listOf(item.id), newFav)
         reelList[currentIndex] = item.copy(fav = newFav)
         updateSideButtons()
     }
@@ -878,15 +1387,6 @@ class MainActivity : AppCompatActivity() {
         tvSkip.visibility = View.VISIBLE
         handler.removeCallbacks(hideSkip)
         handler.postDelayed(hideSkip, 700)
-    }
-
-    private fun attachPlayer(position: Int) {
-        val rv = viewPager.getChildAt(0) as? RecyclerView ?: return
-        for (i in 0 until rv.childCount) {
-            val holder = rv.getChildViewHolder(rv.getChildAt(i)) as? VideoAdapter.VH ?: continue
-            holder.playerView.player =
-                if (holder.bindingAdapterPosition == position) player else null
-        }
     }
 
     private fun togglePlayPause() {
@@ -906,18 +1406,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- লাইফসাইকেল ----------
+
+    override fun onStart() {
+        super.onStart()
+        if (skipLockOnce) {
+            skipLockOnce = false
+        } else if (unlocked && lastLeft != 0L &&
+            SystemClock.elapsedRealtime() - lastLeft > 60000L
+        ) {
+            showLogin()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         player.pause()
         musicPlayer.pause()
+        lastLeft = SystemClock.elapsedRealtime()
     }
 
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(progressRunnable)
         handler.removeCallbacks(hideSkip)
+        handler.removeCallbacks(lockTicker)
         player.release()
         musicPlayer.release()
+    }
+
+    private fun AlertDialog.Builder.showT(): AlertDialog {
+        val d = this.show()
+        activeDialog = d
+        return d
     }
 
     // ---------- অ্যাডাপ্টার ----------
@@ -970,6 +1491,8 @@ class MainActivity : AppCompatActivity() {
 
     private class ThumbAdapter(
         private val items: List<VideoEntry>,
+        private val isSelecting: () -> Boolean,
+        private val isSelected: (Long) -> Boolean,
         private val onClick: (Int) -> Unit,
         private val onLong: (Int) -> Unit
     ) : RecyclerView.Adapter<ThumbAdapter.VH>() {
@@ -978,6 +1501,8 @@ class MainActivity : AppCompatActivity() {
             val iv: ImageView = view.findViewById(R.id.ivThumb)
             val tv: TextView = view.findViewById(R.id.tvThumbTitle)
             val fav: TextView = view.findViewById(R.id.tvThumbFav)
+            val dim: View = view.findViewById(R.id.vDim)
+            val check: TextView = view.findViewById(R.id.tvThumbCheck)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -999,6 +1524,10 @@ class MainActivity : AppCompatActivity() {
             } else {
                 holder.iv.setImageDrawable(null)
             }
+            val sel = isSelecting() && isSelected(item.id)
+            holder.dim.visibility = if (sel) View.VISIBLE else View.GONE
+            holder.check.visibility = if (isSelecting()) View.VISIBLE else View.GONE
+            holder.check.text = if (sel) "✓" else "○"
             holder.itemView.setOnClickListener {
                 val p = holder.bindingAdapterPosition
                 if (p >= 0) onClick(p)
