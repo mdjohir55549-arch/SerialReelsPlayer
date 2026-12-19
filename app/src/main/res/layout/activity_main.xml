@@ -19,6 +19,7 @@
             android:padding="12dp">
 
             <TextView
+                android:id="@+id/tvTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -99,6 +100,39 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <LinearLayout
+            android:id="@+id/searchRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#111213"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="4dp"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/etSearch"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:hint="খুঁজুন"
+                android:inputType="text"
+                android:maxLines="1"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#80B0B3B8"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnSort"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:text="সাজান: নাম"
+                android:textColor="#6AA6FF"
+                android:textSize="13sp" />
+        </LinearLayout>
+
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
@@ -108,7 +142,8 @@
                 android:id="@+id/rvGallery"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:padding="1dp" />
+                android:padding="1dp"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/tvEmpty"
@@ -117,12 +152,13 @@
                 android:layout_gravity="center"
                 android:gravity="center"
                 android:padding="24dp"
-                android:text="কোনো ভিডিও সেভ করা নেই। + ইম্পোর্ট চেপে ভিডিও যোগ করুন"
                 android:textColor="#B0B3B8"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                android:visibility="gone" />
         </FrameLayout>
 
         <LinearLayout
+            android:id="@+id/tabBar"
             android:layout_width="match_parent"
             android:layout_height="56dp"
             android:background="#18191A"
@@ -135,7 +171,7 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:text="গ্যালারি"
-                android:textColor="#6AA6FF"
+                android:textColor="#B0B3B8"
                 android:textSize="14sp" />
 
             <Button
@@ -155,6 +191,65 @@
                 android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:text="রিলস"
+                android:textColor="#B0B3B8"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/selectBar"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:background="#18191A"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/btnSelAll"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="সব"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnSelFav"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="♥"
+                android:textColor="#FF4D5A"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/btnSelDown"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="↓"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/btnSelDel"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="ডিলিট"
+                android:textColor="#FF6B6B"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnSelCancel"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:text="বাতিল"
                 android:textColor="#B0B3B8"
                 android:textSize="14sp" />
         </LinearLayout>
@@ -219,6 +314,22 @@
                 android:textSize="26sp" />
 
             <Button
+                android:id="@+id/btnInfo"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:layout_marginTop="12dp"
+                android:backgroundTint="#66000000"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:text="i"
+                android:textColor="#FFFFFF"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <Button
                 android:id="@+id/btnDownload"
                 android:layout_width="52dp"
                 android:layout_height="52dp"
@@ -255,5 +366,109 @@
         android:textColor="#FFFFFF"
         android:textSize="15sp"
         android:visibility="gone" />
+
+    <ScrollView
+        android:id="@+id/loginLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:fillViewport="true"
+        android:focusable="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="28dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="রিলস প্লেয়ার"
+                android:textColor="#FFFFFF"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvLoginSub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:layout_marginBottom="24dp"
+                android:gravity="center"
+                android:textColor="#B0B3B8"
+                android:textSize="14sp" />
+
+            <EditText
+                android:id="@+id/etUser"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="ইউজারনেম"
+                android:inputType="text"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#80B0B3B8" />
+
+            <EditText
+                android:id="@+id/etPass"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:hint="পাসওয়ার্ড"
+                android:inputType="textPassword"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#80B0B3B8" />
+
+            <EditText
+                android:id="@+id/etPass2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:hint="আবার পাসওয়ার্ড"
+                android:inputType="textPassword"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#80B0B3B8"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvLoginMsg"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:textColor="#FF8A80"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnLogin"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="20dp"
+                android:backgroundTint="#1665D8"
+                android:text="লগইন"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnFingerprint"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="ফিঙ্গারপ্রিন্ট দিয়ে খুলুন"
+                android:textColor="#6AA6FF"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnForgot"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="পাসওয়ার্ড ভুলে গেছি"
+                android:textColor="#B0B3B8" />
+        </LinearLayout>
+    </ScrollView>
 
 </FrameLayout>
