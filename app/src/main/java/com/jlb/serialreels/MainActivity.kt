@@ -1,18 +1,23 @@
 package com.jlb.serialreels
 
 import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.view.GestureDetector
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -24,14 +29,12 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
-import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -45,9 +48,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 data class VideoEntry(
     val id: Long,
@@ -57,7 +57,8 @@ data class VideoEntry(
     val desc: String = "",
     val mute: Boolean = false,
     val musicUri: Uri? = null,
-    val thumb: File? = null
+    val thumb: File? = null,
+    val fav: Boolean = false
 )
 
 class Library(ctx: Context) {
@@ -110,7 +111,8 @@ class Library(ctx: Context) {
                         desc = o.optString("desc", ""),
                         mute = o.optBoolean("mute", false),
                         musicUri = if (mf != null && mf.exists()) Uri.fromFile(mf) else null,
-                        thumb = if (tf != null && tf.exists()) tf else null
+                        thumb = if (tf != null && tf.exists()) tf else null,
+                        fav = o.optBoolean("fav", false)
                     )
                 )
             }
@@ -131,30 +133,17 @@ class Library(ctx: Context) {
             o.put("mute", e.mute)
             o.put("music", e.musicUri?.lastPathSegment ?: "")
             o.put("thumb", e.thumb?.name ?: "")
+            o.put("fav", e.fav)
             arr.put(o)
         }
         meta.writeText(arr.toString())
     }
 
-    @Synchronized
-    fun appendEntry(entry: VideoEntry) {
-        val list = load()
-        list.add(entry)
-        saveAll(list)
-    }
-
     private fun copy(resolver: ContentResolver, src: Uri, dst: File) {
         val input = resolver.openInputStream(src) ?: throw IOException("open failed")
-        val buf = ByteArray(64 * 1024)
-        input.buffered(64 * 1024).use { i ->
-            FileOutputStream(dst).buffered(64 * 1024).use { o ->
-                var read: Int
-                while (true) {
-                    read = i.read(buf)
-                    if (read == -1) break
-                    o.write(buf, 0, read)
-                }
-                o.flush()
+        input.use { i ->
+            FileOutputStream(dst).use { o ->
+                i.copyTo(o)
             }
         }
     }
@@ -163,15 +152,13 @@ class Library(ctx: Context) {
         val r = MediaMetadataRetriever()
         try {
             r.setDataSource(video.absolutePath)
-            val bmp = r.getFrameAtTime(200000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            val bmp = r.getFrameAtTime(500000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: r.getFrameAtTime(0)
             if (bmp != null) {
-                val w = 240
+                val w = 270
                 val h = (bmp.height * (w.toFloat() / bmp.width)).toInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(bmp, w, h, false)
-                FileOutputStream(out).use { scaled.compress(Bitmap.CompressFormat.JPEG, 75, it) }
-                if (scaled !== bmp) scaled.recycle()
-                bmp.recycle()
+                val scaled = Bitmap.createScaledBitmap(bmp, w, h, true)
+                FileOutputStream(out).use { scaled.compress(Bitmap.CompressFormat.JPEG, 80, it) }
             }
         } catch (e: Exception) {
         } finally {
@@ -191,8 +178,7 @@ class Library(ctx: Context) {
         musicName: String?,
         title: String,
         desc: String,
-        mute: Boolean,
-        sharedMusicFile: File? = null
+        mute: Boolean
     ) {
         val id = newId()
         val vFile = File(vDir, "$id.${extOf(displayName, "mp4")}")
@@ -200,45 +186,38 @@ class Library(ctx: Context) {
         var mFile: File? = null
         try {
             copy(resolver, src, vFile)
-            if (sharedMusicFile != null && sharedMusicFile.exists()) {
-                val mf = File(mDir, "${id}_m.${extOf(musicName, "mp3")}")
-                mFile = mf
-                sharedMusicFile.inputStream().buffered(64 * 1024).use { i ->
-                    FileOutputStream(mf).buffered(64 * 1024).use { o -> i.copyTo(o, 64 * 1024) }
-                }
-            } else if (music != null) {
+            if (music != null) {
                 val mf = File(mDir, "${id}_m.${extOf(musicName, "mp3")}")
                 mFile = mf
                 copy(resolver, music, mf)
             }
             val thumb = makeThumb(vFile, tFile)
-            val entry = VideoEntry(
-                id, vFile.name, Uri.fromFile(vFile), title, desc, mute,
-                mFile?.let { Uri.fromFile(it) }, thumb
+            val list = load()
+            list.add(
+                VideoEntry(
+                    id, vFile.name, Uri.fromFile(vFile), title, desc, mute,
+                    mFile?.let { Uri.fromFile(it) }, thumb
+                )
             )
-            appendEntry(entry)
+            saveAll(list)
         } catch (e: Exception) {
             vFile.delete()
-            if (mFile != sharedMusicFile) mFile?.delete()
+            mFile?.delete()
             tFile.delete()
             throw e
-        }
-    }
-
-    fun prepareTempMusic(resolver: ContentResolver, music: Uri, musicName: String?): File? {
-        val temp = File(mDir, "tmp_${System.nanoTime()}.${extOf(musicName, "mp3")}")
-        return try {
-            copy(resolver, music, temp)
-            temp
-        } catch (_: Exception) {
-            temp.delete()
-            null
         }
     }
 
     fun updateInfo(id: Long, title: String, desc: String, mute: Boolean) {
         val list = load().map {
             if (it.id == id) it.copy(title = title, desc = desc, mute = mute) else it
+        }
+        saveAll(list)
+    }
+
+    fun setFav(id: Long, fav: Boolean) {
+        val list = load().map {
+            if (it.id == id) it.copy(fav = fav) else it
         }
         saveAll(list)
     }
@@ -274,13 +253,20 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCount: TextView
     private lateinit var tvStorage: TextView
     private lateinit var tvBusy: TextView
+    private lateinit var tvSkip: TextView
+    private lateinit var sideButtons: View
+    private lateinit var btnFav: Button
+    private lateinit var btnDownload: Button
+    private lateinit var tabGallery: Button
+    private lateinit var tabFav: Button
     private lateinit var library: Library
 
     private val libraryItems = mutableListOf<VideoEntry>()
+    private val shownItems = mutableListOf<VideoEntry>()
     private val reelList = mutableListOf<VideoEntry>()
+    private var galleryFilterFav = false
     private var currentIndex = -1
     private var userSeeking = false
-    private var currentMusicUri: Uri? = null
 
     private var pendingVideos: List<Uri> = emptyList()
     private var pendingMusic: Uri? = null
@@ -291,9 +277,10 @@ class MainActivity : AppCompatActivity() {
     private val progressRunnable = object : Runnable {
         override fun run() {
             updateProgress()
-            handler.postDelayed(this, 200)
+            handler.postDelayed(this, 250)
         }
     }
+    private val hideSkip = Runnable { tvSkip.visibility = View.GONE }
 
     private val folderPickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
@@ -310,7 +297,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     private val multiVideoPickerLauncher =
-        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
             if (uris.isNotEmpty()) {
                 val items = uris.mapNotNull { uri ->
                     try {
@@ -330,7 +317,7 @@ class MainActivity : AppCompatActivity() {
         }
 
     private val importVideoLauncher =
-        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
             if (uris.isNotEmpty()) {
                 pendingVideos = uris
                 formVideoLabel?.text = "${uris.size}টি ভিডিও বাছা হয়েছে"
@@ -360,24 +347,30 @@ class MainActivity : AppCompatActivity() {
         tvCount = findViewById(R.id.tvCount)
         tvStorage = findViewById(R.id.tvStorage)
         tvBusy = findViewById(R.id.tvBusy)
+        tvSkip = findViewById(R.id.tvSkip)
+        sideButtons = findViewById(R.id.sideButtons)
+        btnFav = findViewById(R.id.btnFav)
+        btnDownload = findViewById(R.id.btnDownload)
+        tabGallery = findViewById(R.id.tabGallery)
+        tabFav = findViewById(R.id.tabFav)
 
         library = Library(this)
         player = ExoPlayer.Builder(this).build()
         musicPlayer = ExoPlayer.Builder(this).build()
 
         rvGallery.layoutManager = GridLayoutManager(this, 3)
-        rvGallery.setItemViewCacheSize(12)
         rvGallery.adapter = ThumbAdapter(
-            libraryItems,
-            { pos -> openReels(libraryItems, pos) },
-            { pos -> showItemOptions(libraryItems[pos]) }
+            shownItems,
+            { pos -> openReels(shownItems, pos) },
+            { pos -> showItemOptions(shownItems[pos]) }
         )
 
         viewPager.orientation = ViewPager2.ORIENTATION_VERTICAL
-        viewPager.offscreenPageLimit = 2
+        viewPager.offscreenPageLimit = 1
         viewPager.adapter = VideoAdapter(
             reelList,
             { togglePlayPause() },
+            { left -> skip(!left) },
             { holder ->
                 if (holder.bindingAdapterPosition == currentIndex) {
                     holder.playerView.player = player
@@ -429,11 +422,16 @@ class MainActivity : AppCompatActivity() {
             folderPickerLauncher.launch(null)
         }
         findViewById<Button>(R.id.btnPickVideos).setOnClickListener {
-            multiVideoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-            )
+            multiVideoPickerLauncher.launch(arrayOf("video/*"))
         }
-        findViewById<Button>(R.id.tabGallery).setOnClickListener {
+        tabGallery.setOnClickListener {
+            galleryFilterFav = false
+            refreshGallery()
+            rvGallery.scrollToPosition(0)
+        }
+        tabFav.setOnClickListener {
+            galleryFilterFav = true
+            refreshGallery()
             rvGallery.scrollToPosition(0)
         }
         findViewById<Button>(R.id.tabReels).setOnClickListener {
@@ -444,6 +442,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<Button>(R.id.btnBack).setOnClickListener { showGallery() }
+        btnFav.setOnClickListener { toggleFav() }
+        btnDownload.setOnClickListener {
+            val item = reelList.getOrNull(currentIndex)
+            if (item != null) downloadToPhone(item)
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -466,11 +469,28 @@ class MainActivity : AppCompatActivity() {
         val items = library.load().sortedWith { a, b -> compareNatural(a.title, b.title) }
         libraryItems.clear()
         libraryItems.addAll(items)
+        shownItems.clear()
+        shownItems.addAll(if (galleryFilterFav) items.filter { it.fav } else items)
         rvGallery.adapter?.notifyDataSetChanged()
-        tvEmpty.visibility = if (libraryItems.isEmpty()) View.VISIBLE else View.GONE
-        tvCount.text = "রিলস: ${libraryItems.size}টি"
+
+        tvEmpty.text = if (galleryFilterFav) {
+            "কোনো পছন্দের ভিডিও নেই। রিলসে ♡ চেপে পছন্দ করুন"
+        } else {
+            "কোনো ভিডিও সেভ করা নেই। + ইম্পোর্ট চেপে ভিডিও যোগ করুন"
+        }
+        tvEmpty.visibility = if (shownItems.isEmpty()) View.VISIBLE else View.GONE
+        tvCount.text = if (galleryFilterFav) {
+            "পছন্দের: ${shownItems.size}টি"
+        } else {
+            "রিলস: ${libraryItems.size}টি"
+        }
         val free = StatFs(filesDir.path).availableBytes
         tvStorage.text = "ব্যবহৃত: ${fmtBytes(library.usedBytes())} | খালি: ${fmtBytes(free)}"
+
+        val active = 0xFF6AA6FF.toInt()
+        val idle = 0xFFB0B3B8.toInt()
+        tabGallery.setTextColor(if (galleryFilterFav) idle else active)
+        tabFav.setTextColor(if (galleryFilterFav) active else idle)
     }
 
     private fun fmtBytes(b: Long): String {
@@ -484,14 +504,14 @@ class MainActivity : AppCompatActivity() {
     private fun showGallery() {
         player.pause()
         musicPlayer.pause()
-        currentMusicUri = null
+        tvSkip.visibility = View.GONE
         reelsLayout.visibility = View.GONE
         galleryLayout.visibility = View.VISIBLE
-        setImmersive(false)
+        applyImmersive(false)
         refreshGallery()
     }
 
-    override fun setImmersive(on: Boolean) {
+    private fun applyImmersive(on: Boolean) {
         val c = WindowInsetsControllerCompat(window, window.decorView)
         if (on) {
             c.hide(WindowInsetsCompat.Type.systemBars())
@@ -502,9 +522,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showItemOptions(item: VideoEntry) {
+        val favLabel = if (item.fav) "পছন্দ থেকে বাদ দিন" else "পছন্দের তালিকায় যোগ করুন"
         AlertDialog.Builder(this)
-            .setItems(arrayOf("এডিট / রিনেইম", "ডিলিট")) { _, which ->
-                if (which == 0) showEditForm(item) else confirmDelete(item)
+            .setItems(arrayOf(favLabel, "ডাউনলোড (ফোনে সেভ)", "এডিট / রিনেইম", "ডিলিট")) { _, which ->
+                when (which) {
+                    0 -> {
+                        library.setFav(item.id, !item.fav)
+                        refreshGallery()
+                    }
+                    1 -> downloadToPhone(item)
+                    2 -> showEditForm(item)
+                    else -> confirmDelete(item)
+                }
             }
             .show()
     }
@@ -542,6 +571,77 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    // ---------- ডাউনলোড (ফোনের Movies/SerialReels ফোল্ডারে) ----------
+
+    private fun mimeFor(ext: String): String = when (ext.lowercase()) {
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "mov" -> "video/quicktime"
+        "3gp" -> "video/3gpp"
+        "avi" -> "video/x-msvideo"
+        "m4v" -> "video/x-m4v"
+        else -> "video/mp4"
+    }
+
+    private fun downloadToPhone(item: VideoEntry) {
+        if (item.id == 0L || item.uri.scheme != "file") {
+            Toast.makeText(this, "শুধু অ্যাপে সেভ করা ভিডিও ডাউনলোড করা যায়", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            Toast.makeText(this, "এই সুবিধা Android 10 বা তার পরের ফোনে কাজ করে", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "ডাউনলোড হচ্ছে...", Toast.LENGTH_SHORT).show()
+
+        Thread {
+            var ok = false
+            var created: Uri? = null
+            try {
+                val src = File(item.uri.path ?: "")
+                val ext = src.extension.ifEmpty { "mp4" }
+                val safeTitle = item.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifEmpty { "video" }
+                val values = ContentValues()
+                values.put(MediaStore.Video.Media.DISPLAY_NAME, "$safeTitle.$ext")
+                values.put(MediaStore.Video.Media.MIME_TYPE, mimeFor(ext))
+                values.put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SerialReels")
+                values.put(MediaStore.Video.Media.IS_PENDING, 1)
+
+                val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val newUri = contentResolver.insert(collection, values)
+                created = newUri
+                if (newUri != null) {
+                    val out = contentResolver.openOutputStream(newUri)
+                    if (out != null) {
+                        out.use { o ->
+                            src.inputStream().use { i -> i.copyTo(o) }
+                        }
+                        values.clear()
+                        values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                        contentResolver.update(newUri, values, null, null)
+                        ok = true
+                    }
+                }
+            } catch (e: Exception) {
+                ok = false
+            }
+            if (!ok) {
+                try {
+                    created?.let { contentResolver.delete(it, null, null) }
+                } catch (e: Exception) {
+                }
+            }
+            runOnUiThread {
+                val msg = if (ok) {
+                    "ফোনের Movies/SerialReels ফোল্ডারে সেভ হয়েছে"
+                } else {
+                    "ডাউনলোড হয়নি। ফোনে জায়গা আছে কিনা দেখুন"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }.start()
+    }
+
     // ---------- ইম্পোর্ট ----------
 
     private fun showImportForm() {
@@ -554,9 +654,7 @@ class MainActivity : AppCompatActivity() {
         formVideoLabel = v.findViewById(R.id.tvFormVideo)
         formMusicLabel = v.findViewById(R.id.tvFormMusic)
         v.findViewById<Button>(R.id.btnFormVideo).setOnClickListener {
-            importVideoLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-            )
+            importVideoLauncher.launch(arrayOf("video/*"))
         }
         v.findViewById<Button>(R.id.btnFormMusic).setOnClickListener {
             importMusicLauncher.launch(arrayOf("audio/*"))
@@ -599,40 +697,22 @@ class MainActivity : AppCompatActivity() {
         val musicName = if (music != null) queryDisplayName(music) else null
 
         Thread {
-            val sharedMusic = if (music != null) library.prepareTempMusic(contentResolver, music, musicName) else null
-            val workers = Executors.newFixedThreadPool(3)
-            val doneCount = AtomicInteger(0)
-            val okCount = AtomicInteger(0)
-            val failCount = AtomicInteger(0)
-
-            for (uri in uris) {
-                workers.submit {
-                    try {
-                        val name = queryDisplayName(uri) ?: "video.mp4"
-                        val base = name.substringBeforeLast('.', name)
-                        val itemTitle = if (uris.size == 1 && title.isNotEmpty()) title else base
-                        library.addItem(
-                            contentResolver, uri, name, music, musicName,
-                            itemTitle, desc, mute, sharedMusic
-                        )
-                        okCount.incrementAndGet()
-                    } catch (e: Exception) {
-                        failCount.incrementAndGet()
-                    }
-                    val now = doneCount.incrementAndGet()
-                    runOnUiThread {
-                        tvBusy.text = "ইম্পোর্ট হচ্ছে... $now/${uris.size}"
-                    }
+            var ok = 0
+            var fail = 0
+            for ((i, uri) in uris.withIndex()) {
+                try {
+                    val name = queryDisplayName(uri) ?: "video.mp4"
+                    val base = name.substringBeforeLast('.', name)
+                    val itemTitle = if (uris.size == 1 && title.isNotEmpty()) title else base
+                    library.addItem(contentResolver, uri, name, music, musicName, itemTitle, desc, mute)
+                    ok++
+                } catch (e: Exception) {
+                    fail++
+                }
+                runOnUiThread {
+                    tvBusy.text = "ইম্পোর্ট হচ্ছে... ${i + 1}/${uris.size}"
                 }
             }
-
-            workers.shutdown()
-            workers.awaitTermination(10, TimeUnit.MINUTES)
-            sharedMusic?.delete()
-
-            val ok = okCount.get()
-            val fail = failCount.get()
-
             runOnUiThread {
                 tvBusy.visibility = View.GONE
                 val msg = if (fail == 0) "${ok}টি ভিডিও সেভ হয়েছে" else "${ok}টি হয়েছে, ${fail}টি হয়নি"
@@ -735,17 +815,9 @@ class MainActivity : AppCompatActivity() {
         viewPager.adapter?.notifyDataSetChanged()
         galleryLayout.visibility = View.GONE
         reelsLayout.visibility = View.VISIBLE
-        setImmersive(true)
-
+        applyImmersive(true)
         val s = start.coerceIn(0, reelList.size - 1)
         currentIndex = -1
-        currentMusicUri = null
-
-        player.stop()
-        player.setMediaItems(reelList.map { MediaItem.fromUri(it.uri) }, s, C.TIME_UNSET)
-        player.prepare()
-        player.playWhenReady = true
-
         viewPager.setCurrentItem(s, false)
         playAt(s)
     }
@@ -756,36 +828,56 @@ class MainActivity : AppCompatActivity() {
         seekBar.progress = 0
         val item = reelList[index]
 
-        if (player.mediaItemCount == reelList.size) {
-            if (player.currentMediaItemIndex != index) {
-                player.seekTo(index, C.TIME_UNSET)
-            }
-            player.playWhenReady = true
-        } else {
-            player.setMediaItem(MediaItem.fromUri(item.uri))
-            player.prepare()
-            player.playWhenReady = true
-        }
+        player.setMediaItem(MediaItem.fromUri(item.uri))
         player.volume = if (item.mute) 0f else 1f
+        player.prepare()
+        player.playWhenReady = true
 
         val music = item.musicUri
         if (music != null) {
-            if (music != currentMusicUri) {
-                currentMusicUri = music
-                musicPlayer.setMediaItem(MediaItem.fromUri(music))
-                musicPlayer.repeatMode = Player.REPEAT_MODE_ALL
-                musicPlayer.prepare()
-                musicPlayer.playWhenReady = true
-            } else if (!musicPlayer.playWhenReady) {
-                musicPlayer.play()
-            }
+            musicPlayer.setMediaItem(MediaItem.fromUri(music))
+            musicPlayer.repeatMode = Player.REPEAT_MODE_ALL
+            musicPlayer.prepare()
+            musicPlayer.playWhenReady = true
         } else {
-            currentMusicUri = null
             musicPlayer.stop()
             musicPlayer.clearMediaItems()
         }
 
+        updateSideButtons()
         viewPager.post { attachPlayer(index) }
+    }
+
+    private fun updateSideButtons() {
+        val item = reelList.getOrNull(currentIndex)
+        if (item == null || item.id == 0L) {
+            sideButtons.visibility = View.GONE
+            return
+        }
+        sideButtons.visibility = View.VISIBLE
+        btnFav.text = if (item.fav) "♥" else "♡"
+        btnFav.setTextColor(if (item.fav) 0xFFFF4D5A.toInt() else 0xFFFFFFFF.toInt())
+    }
+
+    private fun toggleFav() {
+        val item = reelList.getOrNull(currentIndex) ?: return
+        if (item.id == 0L) return
+        val newFav = !item.fav
+        library.setFav(item.id, newFav)
+        reelList[currentIndex] = item.copy(fav = newFav)
+        updateSideButtons()
+    }
+
+    private fun skip(forward: Boolean) {
+        val d = player.duration
+        var pos = player.currentPosition + (if (forward) 10000L else -10000L)
+        if (pos < 0L) pos = 0L
+        if (d > 0 && pos > d) pos = d
+        player.seekTo(pos)
+        tvSkip.text = if (forward) "+১০ সেকেন্ড" else "-১০ সেকেন্ড"
+        tvSkip.visibility = View.VISIBLE
+        handler.removeCallbacks(hideSkip)
+        handler.postDelayed(hideSkip, 700)
     }
 
     private fun attachPlayer(position: Int) {
@@ -823,6 +915,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(progressRunnable)
+        handler.removeCallbacks(hideSkip)
         player.release()
         musicPlayer.release()
     }
@@ -831,7 +924,8 @@ class MainActivity : AppCompatActivity() {
 
     private class VideoAdapter(
         private val items: List<VideoEntry>,
-        private val onTap: () -> Unit,
+        private val onSingleTap: () -> Unit,
+        private val onDoubleTapSide: (Boolean) -> Unit,
         private val onAttached: (VideoAdapter.VH) -> Unit
     ) : RecyclerView.Adapter<VideoAdapter.VH>() {
 
@@ -840,7 +934,26 @@ class MainActivity : AppCompatActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val pv = LayoutInflater.from(parent.context)
                 .inflate(R.layout.item_video, parent, false) as PlayerView
-            pv.setOnClickListener { onTap() }
+            val detector = GestureDetector(
+                parent.context,
+                object : GestureDetector.SimpleOnGestureListener() {
+                    override fun onDown(e: MotionEvent): Boolean = true
+
+                    override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                        onSingleTap()
+                        return true
+                    }
+
+                    override fun onDoubleTap(e: MotionEvent): Boolean {
+                        onDoubleTapSide(e.x < pv.width / 2f)
+                        return true
+                    }
+                }
+            )
+            pv.setOnTouchListener { _, ev ->
+                detector.onTouchEvent(ev)
+                true
+            }
             return VH(pv)
         }
 
@@ -864,6 +977,7 @@ class MainActivity : AppCompatActivity() {
         class VH(view: View) : RecyclerView.ViewHolder(view) {
             val iv: ImageView = view.findViewById(R.id.ivThumb)
             val tv: TextView = view.findViewById(R.id.tvThumbTitle)
+            val fav: TextView = view.findViewById(R.id.tvThumbFav)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -878,6 +992,7 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             holder.tv.text = item.title
+            holder.fav.visibility = if (item.fav) View.VISIBLE else View.GONE
             val t = item.thumb
             if (t != null) {
                 holder.iv.setImageURI(Uri.fromFile(t))
