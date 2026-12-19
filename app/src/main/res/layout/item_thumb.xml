@@ -22,6 +22,21 @@
         android:tint="#FFFFFF" />
 
     <TextView
+        android:id="@+id/tvThumbFav"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:shadowColor="#CC000000"
+        android:shadowDx="0"
+        android:shadowDy="0"
+        android:shadowRadius="3"
+        android:text="♥"
+        android:textColor="#FF4D5A"
+        android:textSize="18sp"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/tvThumbTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
