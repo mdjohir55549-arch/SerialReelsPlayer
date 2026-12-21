@@ -30,6 +30,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -103,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private var unlocked = false
     private var lastLeft = 0L
     private var skipLockOnce = false
+    private var pickPurpose = 0
     private var pendingShare: List<Uri> = emptyList()
     private var activeDialog: AlertDialog? = null
 
@@ -148,32 +150,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-    private val multiVideoPickerLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
-            if (uris.isNotEmpty()) {
-                val items = uris.mapNotNull { uri ->
-                    try {
-                        contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    } catch (_: Exception) {
-                    }
-                    val fileName = queryDisplayName(uri) ?: (uri.lastPathSegment ?: "video")
-                    if (isVideoFile(fileName, contentResolver.getType(uri))) {
-                        VideoEntry(0L, fileName, uri, fileName)
-                    } else null
-                }
-                openSorted(items)
-            }
+    private val galleryPickerLauncher =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris: List<Uri> ->
+            handlePicked(uris, false)
         }
 
-    private val importVideoLauncher =
+    private val filePickerLauncher =
         registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
-            if (uris.isNotEmpty()) {
-                pendingVideos = uris
-                formVideoLabel?.text = "${uris.size}টি ভিডিও বাছা হয়েছে"
-            }
+            handlePicked(uris, true)
         }
 
     private val importMusicLauncher =
@@ -305,8 +289,7 @@ class MainActivity : AppCompatActivity() {
             folderPickerLauncher.launch(null)
         }
         findViewById<Button>(R.id.btnPickVideos).setOnClickListener {
-            skipLockOnce = true
-            multiVideoPickerLauncher.launch(arrayOf("video/*"))
+            choosePickSource(1)
         }
 
         tabGallery.setOnClickListener {
@@ -414,6 +397,52 @@ class MainActivity : AppCompatActivity() {
         showLogin()
     }
 
+    // ---------- ভিডিও বাছাই ----------
+
+    private fun choosePickSource(purpose: Int) {
+        pickPurpose = purpose
+        AlertDialog.Builder(this)
+            .setTitle("ভিডিও কোথা থেকে বাছবেন?")
+            .setItems(arrayOf("গ্যালারি থেকে (থাম্বনেইল দেখা যাবে)", "ফাইল ম্যানেজার থেকে")) { _, which ->
+                skipLockOnce = true
+                if (which == 0) {
+                    galleryPickerLauncher.launch(
+                        PickVisualMediaRequest.Builder()
+                            .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                            .build()
+                    )
+                } else {
+                    filePickerLauncher.launch(arrayOf("video/*"))
+                }
+            }
+            .show()
+    }
+
+    private fun handlePicked(uris: List<Uri>, fromFiles: Boolean) {
+        if (uris.isEmpty()) return
+        if (pickPurpose == 0) {
+            pendingVideos = uris
+            formVideoLabel?.text = "${uris.size}টি ভিডিও বাছা হয়েছে"
+        } else {
+            val items = uris.mapNotNull { uri ->
+                if (fromFiles) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+                val fileName = queryDisplayName(uri) ?: (uri.lastPathSegment ?: "video")
+                if (isVideoFile(fileName, contentResolver.getType(uri))) {
+                    VideoEntry(0L, fileName, uri, fileName)
+                } else null
+            }
+            openSorted(items)
+        }
+    }
+
     // ---------- লগইন ----------
 
     private fun showLogin() {
@@ -433,7 +462,12 @@ class MainActivity : AppCompatActivity() {
         etUser.setText("")
         etPass.setText("")
         etPass2.setText("")
-        tvLoginSub.text = if (setup) "নতুন ইউজারনেম ও পাসওয়ার্ড বানান" else "লগইন করুন"
+        if (setup) {
+            tvLoginSub.text = "নতুন ইউজারনেম ও পাসওয়ার্ড বানান"
+        } else {
+            tvLoginSub.text = "স্বাগতম, ${auth.currentUser()}\nপাসওয়ার্ড দিন"
+        }
+        etUser.visibility = if (setup) View.VISIBLE else View.GONE
         etPass2.visibility = if (setup) View.VISIBLE else View.GONE
         btnLogin.text = if (setup) "সেভ করুন" else "লগইন"
         btnForgot.visibility = if (setup) View.GONE else View.VISIBLE
@@ -442,6 +476,7 @@ class MainActivity : AppCompatActivity() {
         tvLoginMsg.visibility = View.GONE
         btnLogin.isEnabled = true
         loginLayout.visibility = View.VISIBLE
+        if (!setup) etPass.requestFocus()
         handler.removeCallbacks(lockTicker)
         handler.post(lockTicker)
         if (fp) {
@@ -472,7 +507,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (auth.lockRemainingMs() > 0) return
-        if (auth.verify(user, pass)) {
+        if (auth.verifyPassword(pass)) {
             auth.clearFails()
             unlock()
         } else {
@@ -481,7 +516,7 @@ class MainActivity : AppCompatActivity() {
                 handler.removeCallbacks(lockTicker)
                 handler.post(lockTicker)
             } else {
-                loginMsg("ইউজারনেম বা পাসওয়ার্ড ভুল। আর ${auth.failsLeft()}বার চেষ্টা করতে পারবেন")
+                loginMsg("পাসওয়ার্ড ভুল। আর ${auth.failsLeft()}বার চেষ্টা করতে পারবেন")
             }
         }
     }
@@ -562,6 +597,7 @@ class MainActivity : AppCompatActivity() {
                     handler.post(lockTicker)
                     val code = auth.newRecoveryCode()
                     showRecoveryCode(code) {
+                        tvLoginSub.text = "স্বাগতম, $user\nপাসওয়ার্ড দিন"
                         Toast.makeText(this, "নতুন পাসওয়ার্ড সেট হয়েছে, এবার লগইন করুন", Toast.LENGTH_LONG).show()
                     }
                 } else {
@@ -1152,8 +1188,7 @@ class MainActivity : AppCompatActivity() {
             formVideoLabel?.text = "${preset.size}টি ভিডিও বাছা হয়েছে"
         }
         v.findViewById<Button>(R.id.btnFormVideo).setOnClickListener {
-            skipLockOnce = true
-            importVideoLauncher.launch(arrayOf("video/*"))
+            choosePickSource(0)
         }
         v.findViewById<Button>(R.id.btnFormMusic).setOnClickListener {
             skipLockOnce = true
