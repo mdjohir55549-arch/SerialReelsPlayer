@@ -274,9 +274,9 @@
             android:layout_height="48dp"
             android:layout_gravity="top|start"
             android:layout_margin="4dp"
-            android:text="←"
+            android:text="←  রিলস"
             android:textColor="#FFFFFF"
-            android:textSize="22sp" />
+            android:textSize="20sp" />
 
         <TextView
             android:id="@+id/tvSkip"
@@ -295,54 +295,120 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="end|bottom"
-            android:layout_marginEnd="8dp"
-            android:layout_marginBottom="80dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="48dp"
             android:orientation="vertical">
 
-            <Button
+            <TextView
                 android:id="@+id/btnFav"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:backgroundTint="#66000000"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="♡"
+                android:layout_width="64dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
+                android:text="👍\nলাইক"
                 android:textColor="#FFFFFF"
-                android:textSize="26sp" />
+                android:textSize="13sp" />
 
-            <Button
-                android:id="@+id/btnInfo"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:layout_marginTop="12dp"
-                android:backgroundTint="#66000000"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="i"
+            <TextView
+                android:id="@+id/btnCaption"
+                android:layout_width="64dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
+                android:text="💬\nক্যাপশন"
                 android:textColor="#FFFFFF"
-                android:textSize="24sp"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnShare"
+                android:layout_width="64dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
+                android:text="↪\nশেয়ার"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnDownload"
+                android:layout_width="64dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
+                android:text="⬇\nসেভ"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btnMore"
+                android:layout_width="64dp"
+                android:layout_height="wrap_content"
+                android:minHeight="56dp"
+                android:layout_marginTop="10dp"
+                android:gravity="center"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
+                android:text="⋯"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/reelInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="80dp"
+            android:layout_marginBottom="48dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
+                android:text="● সিরিয়াল রিলস"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
                 android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/btnDownload"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:layout_marginTop="12dp"
-                android:backgroundTint="#66000000"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="↓"
+            <TextView
+                android:id="@+id/tvReelTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
                 android:textColor="#FFFFFF"
-                android:textSize="26sp" />
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/tvReelDesc"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:shadowColor="#CC000000"
+                android:shadowRadius="4"
+                android:textColor="#E4E6EB"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <SeekBar
