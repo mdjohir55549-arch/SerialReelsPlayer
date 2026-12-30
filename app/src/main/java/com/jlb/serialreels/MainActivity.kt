@@ -420,26 +420,60 @@ class MainActivity : AppCompatActivity() {
 
     private fun choosePickSource(purpose: Int) {
         pickPurpose = purpose
-        if (purpose == 0) {
-            skipLockOnce = true
-            filePickerLauncher.launch(arrayOf("video/*"))
-            return
-        }
         AlertDialog.Builder(this)
             .setTitle("ভিডিও কোথা থেকে বাছবেন?")
             .setItems(arrayOf("গ্যালারি থেকে (থাম্বনেইল দেখা যাবে)", "ফাইল ম্যানেজার থেকে")) { _, which ->
                 skipLockOnce = true
                 if (which == 0) {
-                    galleryPickerLauncher.launch(
-                        PickVisualMediaRequest.Builder()
-                            .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                            .build()
-                    )
+                    openGalleryWithPermission()
                 } else {
                     filePickerLauncher.launch(arrayOf("video/*"))
                 }
             }
             .show()
+    }
+
+    private val mediaPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { launchGallery() }
+
+    // আসল ফাইলের নাম পড়তে ভিডিও দেখার অনুমতি লাগে; না দিলেও গ্যালারি খুলবে
+    private fun openGalleryWithPermission() {
+        val perm = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            android.Manifest.permission.READ_MEDIA_VIDEO
+        } else {
+            android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        skipLockOnce = true
+        if (checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            launchGallery()
+        } else {
+            mediaPermissionLauncher.launch(perm)
+        }
+    }
+
+    private fun launchGallery() {
+        skipLockOnce = true
+        galleryPickerLauncher.launch(
+            PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                .build()
+        )
+    }
+
+    private fun mediaStoreName(uri: Uri): String? {
+        if (uri.authority != MediaStore.AUTHORITY) return null
+        val id = uri.lastPathSegment?.toLongOrNull() ?: return null
+        return try {
+            contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Video.Media.DISPLAY_NAME),
+                "${MediaStore.Video.Media._ID}=?",
+                arrayOf(id.toString()),
+                null
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun handlePicked(uris: List<Uri>, fromFiles: Boolean) {
@@ -1374,6 +1408,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun queryDisplayName(uri: Uri): String? {
+        mediaStoreName(uri)?.let { return it }
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
