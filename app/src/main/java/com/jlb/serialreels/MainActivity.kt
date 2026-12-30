@@ -81,7 +81,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFingerprint: Button
     private lateinit var btnForgot: Button
     private lateinit var btnSort: Button
-    private lateinit var btnFav: Button
+    private lateinit var btnFav: TextView
+    private lateinit var reelInfo: View
+    private lateinit var tvReelTitle: TextView
+    private lateinit var tvReelDesc: TextView
+    private val modeHistory = mutableListOf<Int>()
+    private var formTitle: EditText? = null
     private lateinit var tabGallery: Button
     private lateinit var tabFav: Button
     private lateinit var tabReels: Button
@@ -211,6 +216,9 @@ class MainActivity : AppCompatActivity() {
         tabFav = findViewById(R.id.tabFav)
         tabReels = findViewById(R.id.tabReels)
         sideButtons = findViewById(R.id.sideButtons)
+        reelInfo = findViewById(R.id.reelInfo)
+        tvReelTitle = findViewById(R.id.tvReelTitle)
+        tvReelDesc = findViewById(R.id.tvReelDesc)
         searchRow = findViewById(R.id.searchRow)
         tabBar = findViewById(R.id.tabBar)
         selectBar = findViewById(R.id.selectBar)
@@ -294,13 +302,13 @@ class MainActivity : AppCompatActivity() {
 
         tabGallery.setOnClickListener {
             exitSelection()
-            homeMode = 1
+            goToMode(1)
             refreshHome()
             rvGallery.scrollToPosition(0)
         }
         tabFav.setOnClickListener {
             exitSelection()
-            homeMode = 2
+            goToMode(2)
             refreshHome()
             rvGallery.scrollToPosition(0)
         }
@@ -362,11 +370,17 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnBack).setOnClickListener { showHome() }
         btnFav.setOnClickListener { toggleFav() }
-        findViewById<Button>(R.id.btnInfo).setOnClickListener {
-            val item = reelList.getOrNull(currentIndex)
-            if (item != null) showInfo(item)
+        findViewById<View>(R.id.btnMore).setOnClickListener { showReelMenu() }
+        findViewById<View>(R.id.btnCaption).setOnClickListener {
+            reelList.getOrNull(currentIndex)?.let { showEditForm(it) }
         }
-        findViewById<Button>(R.id.btnDownload).setOnClickListener {
+        findViewById<View>(R.id.btnShare).setOnClickListener {
+            reelList.getOrNull(currentIndex)?.let { shareVideo(it) }
+        }
+        tvReelDesc.setOnClickListener {
+            tvReelDesc.maxLines = if (tvReelDesc.maxLines == 2) 12 else 2
+        }
+        findViewById<View>(R.id.btnDownload).setOnClickListener {
             val item = reelList.getOrNull(currentIndex)
             if (item != null) downloadMany(listOf(item))
         }
@@ -383,6 +397,11 @@ class MainActivity : AppCompatActivity() {
                     loginLayout.visibility == View.VISIBLE -> finish()
                     reelsLayout.visibility == View.VISIBLE -> showHome()
                     selecting -> exitSelection()
+                    etSearch.text.isNotEmpty() -> etSearch.setText("")
+                    modeHistory.isNotEmpty() -> {
+                        homeMode = modeHistory.removeAt(modeHistory.lastIndex)
+                        refreshHome()
+                    }
                     else -> {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -401,6 +420,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun choosePickSource(purpose: Int) {
         pickPurpose = purpose
+        if (purpose == 0) {
+            skipLockOnce = true
+            filePickerLauncher.launch(arrayOf("video/*"))
+            return
+        }
         AlertDialog.Builder(this)
             .setTitle("ভিডিও কোথা থেকে বাছবেন?")
             .setItems(arrayOf("গ্যালারি থেকে (থাম্বনেইল দেখা যাবে)", "ফাইল ম্যানেজার থেকে")) { _, which ->
@@ -422,7 +446,7 @@ class MainActivity : AppCompatActivity() {
         if (uris.isEmpty()) return
         if (pickPurpose == 0) {
             pendingVideos = uris
-            formVideoLabel?.text = "${uris.size}টি ভিডিও বাছা হয়েছে"
+            showPickedNames(uris)
         } else {
             val items = uris.mapNotNull { uri ->
                 if (fromFiles) {
@@ -456,6 +480,7 @@ class MainActivity : AppCompatActivity() {
         applyImmersive(false)
         exitSelection()
         homeMode = 0
+        modeHistory.clear()
         refreshHome()
 
         val setup = !auth.isSetUp()
@@ -529,6 +554,7 @@ class MainActivity : AppCompatActivity() {
         etPass.setText("")
         etPass2.setText("")
         homeMode = 0
+        modeHistory.clear()
         searchText = ""
         etSearch.setText("")
         refreshHome()
@@ -904,6 +930,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun goToMode(mode: Int) {
+        if (mode != homeMode) {
+            modeHistory.remove(mode)
+            modeHistory.add(homeMode)
+            homeMode = mode
+        }
+    }
+
+    private fun showReelMenu() {
+        val item = reelList.getOrNull(currentIndex) ?: return
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("বিস্তারিত", "এডিট / রিনেইম", "ডিলিট")) { _, which ->
+                when (which) {
+                    0 -> showInfo(item)
+                    1 -> showEditForm(item)
+                    else -> confirmTrash(listOf(item.id)) { showHome() }
+                }
+            }
+            .showT()
+    }
+
     private fun showHome() {
         player.pause()
         musicPlayer.pause()
@@ -990,7 +1037,7 @@ class MainActivity : AppCompatActivity() {
             .showT()
     }
 
-    private fun confirmTrash(ids: List<Long>) {
+    private fun confirmTrash(ids: List<Long>, onDone: () -> Unit = {}) {
         if (ids.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("ডিলিট করবেন?")
@@ -1000,6 +1047,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("ডিলিট") { _, _ ->
                 library.trash(ids)
                 if (selecting) exitSelection() else refreshHome()
+                onDone()
             }
             .setNegativeButton("না", null)
             .showT()
@@ -1020,6 +1068,14 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("সেভ করুন") { _, _ ->
                 val t = etTitle.text.toString().trim().ifEmpty { item.title }
                 library.updateInfo(item.id, t, etDesc.text.toString(), cbMute.isChecked)
+                val i = reelList.indexOfFirst { it.id == item.id }
+                if (i >= 0 && reelsLayout.visibility == View.VISIBLE) {
+                    reelList[i] = reelList[i].copy(title = t, desc = etDesc.text.toString(), mute = cbMute.isChecked)
+                    if (i == currentIndex) {
+                        player.volume = if (cbMute.isChecked) 0f else 1f
+                        updateSideButtons()
+                    }
+                }
                 refreshHome()
             }
             .setNegativeButton("বাতিল", null)
@@ -1184,8 +1240,9 @@ class MainActivity : AppCompatActivity() {
         val cbMute = v.findViewById<CheckBox>(R.id.cbMute)
         formVideoLabel = v.findViewById<TextView>(R.id.tvFormVideo)
         formMusicLabel = v.findViewById<TextView>(R.id.tvFormMusic)
+        formTitle = etTitle
         if (preset.isNotEmpty()) {
-            formVideoLabel?.text = "${preset.size}টি ভিডিও বাছা হয়েছে"
+            showPickedNames(preset)
         }
         v.findViewById<Button>(R.id.btnFormVideo).setOnClickListener {
             choosePickSource(0)
@@ -1203,6 +1260,7 @@ class MainActivity : AppCompatActivity() {
             .setOnDismissListener {
                 formVideoLabel = null
                 formMusicLabel = null
+                formTitle = null
             }
             .showT()
 
@@ -1217,6 +1275,13 @@ class MainActivity : AppCompatActivity() {
                 startImport(pendingVideos, pendingMusic, title, desc, mute)
             }
         }
+    }
+
+    private fun showPickedNames(uris: List<Uri>) {
+        val names = uris.map { queryDisplayName(it) ?: "video.mp4" }
+        formVideoLabel?.text = "${uris.size}টি ভিডিও বাছা হয়েছে\n" + names.joinToString("\n")
+        formTitle?.isEnabled = names.size == 1
+        formTitle?.setText(if (names.size == 1) names[0].substringBeforeLast('.') else "")
     }
 
     private fun startImport(
@@ -1394,13 +1459,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateSideButtons() {
         val item = reelList.getOrNull(currentIndex)
+        reelInfo.visibility = if (item == null) View.GONE else View.VISIBLE
+        tvReelTitle.text = item?.title ?: ""
+        tvReelDesc.text = item?.desc ?: ""
+        tvReelDesc.maxLines = 2
+        tvReelDesc.visibility = if (item?.desc.isNullOrBlank()) View.GONE else View.VISIBLE
         if (item == null || item.id == 0L) {
             sideButtons.visibility = View.GONE
             return
         }
         sideButtons.visibility = View.VISIBLE
-        btnFav.text = if (item.fav) "♥" else "♡"
-        btnFav.setTextColor(if (item.fav) 0xFFFF4D5A.toInt() else 0xFFFFFFFF.toInt())
+        btnFav.text = if (item.fav) "\uD83D\uDC4D\nলাইকড" else "\uD83D\uDC4D\nলাইক"
+        btnFav.setTextColor(if (item.fav) 0xFF4599FF.toInt() else 0xFFFFFFFF.toInt())
     }
 
     private fun toggleFav() {
