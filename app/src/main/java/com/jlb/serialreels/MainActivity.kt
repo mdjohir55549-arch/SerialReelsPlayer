@@ -368,7 +368,8 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnSelCancel).setOnClickListener { exitSelection() }
 
-        findViewById<Button>(R.id.btnBack).setOnClickListener { showHome() }
+        findViewById<View>(R.id.btnBack).setOnClickListener { showHome() }
+        setupReelIcons()
         btnFav.setOnClickListener { toggleFav() }
         findViewById<View>(R.id.btnMore).setOnClickListener { showReelMenu() }
         findViewById<View>(R.id.btnCaption).setOnClickListener {
@@ -972,6 +973,64 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val ICON_LIKE = "M7,10 V21 H3 V10 Z M7,10 L11,3 C13,3 14,4.5 13.5,7 L13,9 H19 C20.5,9 21.3,10.3 21,11.5 L19.3,19 C19,20.3 18,21 17,21 H7"
+
+    // ফাইল ছাড়াই কোড দিয়ে সাদা লাইন আইকন আঁকা
+    private fun lineIcon(data: String, color: Int, sizeDp: Int = 30): android.graphics.drawable.Drawable {
+        val px = (sizeDp * resources.displayMetrics.density).toInt()
+        val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bmp)
+        canvas.scale(px / 24f, px / 24f)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.style = android.graphics.Paint.Style.STROKE
+        paint.strokeWidth = 1.9f
+        paint.strokeCap = android.graphics.Paint.Cap.ROUND
+        paint.strokeJoin = android.graphics.Paint.Join.ROUND
+        paint.color = color
+        paint.setShadowLayer(1f, 0f, 0f, 0x99000000.toInt())
+        canvas.drawPath(androidx.core.graphics.PathParser.createPathFromPathData(data), paint)
+        return android.graphics.drawable.BitmapDrawable(resources, bmp)
+    }
+
+    private fun setTopIcon(view: TextView, icon: android.graphics.drawable.Drawable) {
+        view.setCompoundDrawablesWithIntrinsicBounds(null, icon, null, null)
+    }
+
+    private fun setupReelIcons() {
+        val white = 0xFFFFFFFF.toInt()
+        fun top(id: Int, data: String) = setTopIcon(findViewById(id), lineIcon(data, white))
+        fun image(id: Int, data: String) =
+            findViewById<android.widget.ImageView>(id).setImageDrawable(lineIcon(data, white, 26))
+
+        top(R.id.btnFav, ICON_LIKE)
+        top(R.id.btnCaption, "M12,3 C17,3 21,6.6 21,11 C21,15.4 17,19 12,19 C10.8,19 9.7,18.8 8.7,18.5 L4,21 L5,16.5 C3.7,15 3,13.1 3,11 C3,6.6 7,3 12,3 Z")
+        top(R.id.btnShare, "M14,4 L21,11 L14,18 V14 C8,14 5,16 3,20 C3,13 7,8.5 14,8 Z")
+        top(R.id.btnDownload, "M12,3 V15 M7,11 L12,16 L17,11 M4,21 H20")
+        top(R.id.btnMore, "M5,12 H5.1 M12,12 H12.1 M19,12 H19.1")
+        image(R.id.btnBack, "M20,12 H4 M10,6 L4,12 L10,18")
+        image(R.id.btnSearch, "M4,11 C4,7.1 7.1,4 11,4 C14.9,4 18,7.1 18,11 C18,14.9 14.9,18 11,18 C7.1,18 4,14.9 4,11 Z M16,16 L21,21")
+        image(R.id.btnProfile, "M8,8 C8,5.8 9.8,4 12,4 C14.2,4 16,5.8 16,8 C16,10.2 14.2,12 12,12 C9.8,12 8,10.2 8,8 Z M4,21 C5,15 19,15 20,21")
+
+        val circle = android.graphics.drawable.GradientDrawable()
+        circle.shape = android.graphics.drawable.GradientDrawable.OVAL
+        circle.setColor(0xFF1877F2.toInt())
+        findViewById<View>(R.id.tvAvatar).background = circle
+
+        findViewById<View>(R.id.btnProfile).setOnClickListener { showSettings() }
+        findViewById<View>(R.id.btnSearch).setOnClickListener {
+            showHome()
+            if (homeMode == 0) {
+                goToMode(1)
+                refreshHome()
+            }
+            etSearch.requestFocus()
+            etSearch.post {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(etSearch, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+    }
+
     private fun showReelMenu() {
         val item = reelList.getOrNull(currentIndex) ?: return
         AlertDialog.Builder(this)
@@ -1496,6 +1555,8 @@ class MainActivity : AppCompatActivity() {
         val item = reelList.getOrNull(currentIndex)
         reelInfo.visibility = if (item == null) View.GONE else View.VISIBLE
         tvReelTitle.text = item?.title ?: ""
+        findViewById<TextView>(R.id.tvAudio).text =
+            if (item?.musicUri != null) "\u266B ব্যাকগ্রাউন্ড মিউজিক" else "\u266B অরিজিনাল অডিও"
         tvReelDesc.text = item?.desc ?: ""
         tvReelDesc.maxLines = 2
         tvReelDesc.visibility = if (item?.desc.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -1504,8 +1565,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         sideButtons.visibility = View.VISIBLE
-        btnFav.text = if (item.fav) "\uD83D\uDC4D\nলাইকড" else "\uD83D\uDC4D\nলাইক"
-        btnFav.setTextColor(if (item.fav) 0xFF4599FF.toInt() else 0xFFFFFFFF.toInt())
+        val likeColor = if (item.fav) 0xFF4599FF.toInt() else 0xFFFFFFFF.toInt()
+        btnFav.text = if (item.fav) "লাইকড" else "লাইক"
+        btnFav.setTextColor(likeColor)
+        setTopIcon(btnFav, lineIcon(ICON_LIKE, likeColor))
     }
 
     private fun toggleFav() {
