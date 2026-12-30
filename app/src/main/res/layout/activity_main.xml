@@ -267,16 +267,46 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <Button
+        <ImageView
             android:id="@+id/btnBack"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
+            android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_gravity="top|start"
-            android:layout_margin="4dp"
-            android:text="←  রিলস"
+            android:layout_marginTop="12dp"
+            android:layout_marginStart="4dp"
+            android:contentDescription="পিছনে"
+            android:padding="11dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginStart="56dp"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:text="রিলস"
             android:textColor="#FFFFFF"
-            android:textSize="20sp" />
+            android:textSize="21sp"
+            android:textStyle="bold" />
+
+        <ImageView
+            android:id="@+id/btnSearch"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="56dp"
+            android:contentDescription="খুঁজুন"
+            android:padding="11dp" />
+
+        <ImageView
+            android:id="@+id/btnProfile"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="6dp"
+            android:contentDescription="সেটিংস"
+            android:padding="11dp" />
 
         <TextView
             android:id="@+id/tvSkip"
@@ -304,11 +334,11 @@
                 android:layout_width="64dp"
                 android:layout_height="wrap_content"
                 android:minHeight="56dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:shadowColor="#CC000000"
                 android:shadowRadius="4"
-                android:text="👍\nলাইক"
+                android:text="লাইক"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp" />
 
@@ -317,11 +347,11 @@
                 android:layout_width="64dp"
                 android:layout_height="wrap_content"
                 android:minHeight="56dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:shadowColor="#CC000000"
                 android:shadowRadius="4"
-                android:text="💬\nক্যাপশন"
+                android:text="ক্যাপশন"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp" />
 
@@ -330,11 +360,11 @@
                 android:layout_width="64dp"
                 android:layout_height="wrap_content"
                 android:minHeight="56dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:shadowColor="#CC000000"
                 android:shadowRadius="4"
-                android:text="↪\nশেয়ার"
+                android:text="শেয়ার"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp" />
 
@@ -343,11 +373,11 @@
                 android:layout_width="64dp"
                 android:layout_height="wrap_content"
                 android:minHeight="56dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:shadowColor="#CC000000"
                 android:shadowRadius="4"
-                android:text="⬇\nসেভ"
+                android:text="সেভ"
                 android:textColor="#FFFFFF"
                 android:textSize="13sp" />
 
@@ -356,11 +386,11 @@
                 android:layout_width="64dp"
                 android:layout_height="wrap_content"
                 android:minHeight="56dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:shadowColor="#CC000000"
                 android:shadowRadius="4"
-                android:text="⋯"
+                android:text=""
                 android:textColor="#FFFFFF"
                 android:textSize="13sp" />
 
@@ -376,15 +406,30 @@
             android:layout_marginBottom="48dp"
             android:orientation="vertical">
 
-            <TextView
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:shadowColor="#CC000000"
-                android:shadowRadius="4"
-                android:text="● সিরিয়াল রিলস"
-                android:textColor="#FFFFFF"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvAvatar"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:gravity="center"
+                    android:text="সি"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="সিরিয়াল রিলস"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvReelTitle"
@@ -409,6 +454,14 @@
                 android:shadowRadius="4"
                 android:textColor="#E4E6EB"
                 android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/tvAudio"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <SeekBar
@@ -419,7 +472,7 @@
             android:layout_marginBottom="6dp"
             android:max="1000"
             android:progressTint="#FFFFFF"
-            android:thumbTint="#FFFFFF" />
+            android:thumb="@android:color/transparent" />
     </FrameLayout>
 
     <TextView
